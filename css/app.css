@@ -510,3 +510,72 @@ input[type=color]{width:46px;height:28px;border:1px solid var(--line-2);border-r
 .tolbox{padding:4px 0 8px}.tolbox p{margin:0 0 10px;font-size:12px;line-height:1.5;color:#c3c7ce}
 .tolbox .wide{width:100%}
 .grp[data-g="Tolerance"]{--sc:#f0b955}
+
+/* ---------- icons: centered by where the ink is drawn, and a motion for each that fits what it does ---------- */
+.vp .ib.vp-unit{padding-top:2px}   /* (the IN lettering sat a pixel high; the rule above it sets the padding, so this one names the same things) */
+.iconbtn svg,.vp #undoBtn svg,.vp #redoBtn svg,.grp>button.gh svg,.pill svg,.reset-all svg,#addBtn svg,#exportBtn svg,#addBtn2 svg,.vp #helpBtn svg{position:relative}
+.iconbtn svg{top:-.7px}
+.vp #undoBtn svg,.vp #redoBtn svg{top:-.5px}
+.vp #helpBtn svg{top:.5px}
+.grp>button.gh svg{top:-.6px}
+.pill svg,.reset-all svg{top:-.9px}
+#addBtn svg,#exportBtn svg,#addBtn2 svg{top:.7px}
+svg{transform-box:fill-box;transform-origin:center}
+/* motion: only the individual rotate / translate / scale properties are used, so nothing fights the transforms the icons already have */
+@keyframes gm-nudge-r{0%,100%{translate:0 0}50%{translate:3px 0}}
+@keyframes gm-nudge-l{0%,100%{translate:0 0}50%{translate:-3px 0}}
+@keyframes gm-nudge-d{0%,100%{translate:0 0}50%{translate:0 3px}}
+@keyframes gm-drop{0%,100%{translate:0 0}40%{translate:0 3px}65%{translate:0 -1px}}
+@keyframes gm-spin-back{to{rotate:-360deg}}
+@keyframes gm-quarter{to{rotate:90deg}}
+@keyframes gm-pop{0%{scale:.6}60%{scale:1.25}100%{scale:1}}
+@keyframes gm-blink{0%,100%{scale:1 1}40%,60%{scale:1 .08}}
+@keyframes gm-tilt{0%,100%{rotate:0deg}30%{rotate:-14deg}65%{rotate:10deg}}
+@keyframes gm-turn{0%{rotate:0deg;scale:1}50%{rotate:180deg;scale:.8}100%{rotate:360deg;scale:1}}
+@keyframes gm-corners{0%,100%{scale:1}40%{scale:.78}}
+@keyframes gm-out{0%,100%{scale:1}50%{scale:1.3}}
+@keyframes gm-lockon{0%{scale:1.5;rotate:45deg}70%{scale:.9;rotate:0deg}100%{scale:1;rotate:0deg}}
+@keyframes gm-rattle{0%,100%{rotate:0deg}20%{rotate:-14deg}40%{rotate:12deg}60%{rotate:-8deg}80%{rotate:4deg}}
+@keyframes gm-fit{0%{translate:-4px 2px;rotate:-15deg}70%{translate:.5px 0;rotate:3deg}100%{translate:0 0;rotate:0deg}}
+@keyframes gm-toss{0%,100%{translate:0 0;rotate:0deg}45%{translate:0 -4px;rotate:-14deg}}
+@keyframes gm-ripple{0%,100%{scale:1}35%{scale:.82}70%{scale:1.18}}
+#openLeft:is(:hover,:focus-visible) svg{animation:gm-nudge-r .8s ease-in-out infinite}
+#openRight:is(:hover,:focus-visible) svg{animation:gm-nudge-l .8s ease-in-out infinite}
+:is(#addBtn,#addBtn2):is(:hover,:focus-visible) svg{animation:gm-quarter .45s cubic-bezier(.3,1.5,.5,1) both}
+.pill:is(:hover,:focus-visible) svg{animation:gm-turn .8s ease-in-out 1}
+#exportBtn:is(:hover,:focus-visible) svg{animation:gm-drop .7s ease-in-out 1}
+.reset-all:is(:hover,:focus-visible) svg{animation:gm-spin-back .8s cubic-bezier(.45,0,.2,1) 1}
+#guideBtn:is(:hover,:focus-visible) svg{animation:gm-toss .8s ease-out 1}
+.eye:hover svg{animation:gm-blink .55s ease 1}
+#undoBtn:not(:disabled):is(:hover,:focus-visible) svg{animation:gm-nudge-l .7s ease-in-out infinite}
+#redoBtn:not(:disabled):is(:hover,:focus-visible) svg{animation:gm-nudge-r .7s ease-in-out infinite}
+#playBtn:is(:hover,:focus-visible) svg{animation:gm-pop .45s cubic-bezier(.3,1.7,.5,1) 1}
+#labelBtn:is(:hover,:focus-visible) svg{animation:gm-tilt .8s ease-in-out 1}
+#helpBtn:is(:hover,:focus-visible) svg{animation:gm-lockon .8s cubic-bezier(.3,1.4,.5,1) 1}
+[data-view="iso"]:is(:hover,:focus-visible) svg{animation:gm-turn .9s ease-in-out 1}
+[data-view="top"]:is(:hover,:focus-visible) svg{animation:gm-out .6s cubic-bezier(.3,1.6,.5,1) 1}
+[data-view="front"]:is(:hover,:focus-visible) svg{animation:gm-corners .6s cubic-bezier(.3,1.6,.5,1) 1}
+[data-view="fit"]:is(:hover,:focus-visible) svg{animation:gm-out .6s cubic-bezier(.3,1.6,.5,1) 1}
+#gridQuick:is(:hover,:focus-visible) svg{animation:gm-ripple .7s ease-in-out 1}
+#fbToggle:is(:hover,:focus-visible) svg{animation:gm-nudge-d .7s ease-in-out infinite}
+.okline:hover svg{animation:gm-pop .45s cubic-bezier(.3,1.7,.5,1) 1}
+.iconbtn[data-tip^="Duplicate"]:is(:hover,:focus-visible) svg{animation:gm-fit .7s cubic-bezier(.3,1.5,.5,1) 1}
+.iconbtn[data-tip^="Export"]:is(:hover,:focus-visible) svg{animation:gm-drop .7s ease-in-out 1}
+.iconbtn.danger:is(:hover,:focus-visible) svg{animation:gm-rattle .5s ease 1}
+#mClose:is(:hover,:focus-visible) svg{animation:gm-quarter .45s cubic-bezier(.3,1.4,.5,1) both}
+.grp>button.gh:is(:hover,:focus-visible) svg{animation:gm-nudge-r .8s ease-in-out infinite}
+.grp.open>button.gh:is(:hover,:focus-visible) svg{animation:gm-nudge-d .8s ease-in-out infinite}
+
+/* ---------- the categories in the left sidebar fold (Basics, Smooth & strong...) ---------- */
+.sgrp{display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none;transition:color .2s ease}
+.sgrp:hover,.sgrp:focus-visible{color:var(--ink);outline:none}
+.sgrp::after{content:"";margin-left:auto;margin-right:4px;width:6px;height:6px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;rotate:45deg;translate:0 -2px;opacity:.7;transition:rotate .25s var(--ease)}
+.sgrp:is(:hover,:focus-visible)::after{animation:gm-nudge-d .7s ease-in-out infinite}
+.sgrp.folded::after{rotate:-45deg}
+.sgrp.folded:is(:hover,:focus-visible)::after{animation:gm-nudge-r .7s ease-in-out infinite}
+.sgbody{display:grid;grid-template-rows:1fr;transition:grid-template-rows .26s var(--ease)}
+.sgbody.folded{grid-template-rows:0fr}
+.sginner{overflow:hidden;min-height:0}
+@media (prefers-reduced-motion:reduce){
+  svg,.sgrp::after{animation:none!important}.sgbody{transition:none}
+}

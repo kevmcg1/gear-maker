@@ -193,7 +193,15 @@ const UI = GW.UI = {
     GW.Presets.forEach(p => { (groups[p.group] = groups[p.group] || []).push(p); });
     $('sampleCount').textContent = GW.Presets.length;
     Object.keys(groups).forEach(gr => {
-      sl.appendChild(make('h3', 'sgrp', gr));
+      // each category folds: click its heading (the choice is remembered)
+      const head = make('h3', 'sgrp', gr), sbody = make('div', 'sgbody'), inner = make('div', 'sginner'); sbody.appendChild(inner);
+      let folded = {}; try { folded = JSON.parse(localStorage.getItem('gm-folded') || '{}') || {}; } catch (e) {}
+      const setFold = f => { head.classList.toggle('folded', f); sbody.classList.toggle('folded', f); head.setAttribute('aria-expanded', String(!f)); inner.inert = f; };
+      head.tabIndex = 0; head.setAttribute('role', 'button'); head.setAttribute('aria-expanded', 'true'); head.dataset.tip = 'Fold or open\nShows or hides this category.';
+      setFold(!!folded[gr]);
+      const flip = () => { const f = !head.classList.contains('folded'); setFold(f); try { const o = JSON.parse(localStorage.getItem('gm-folded') || '{}') || {}; if (f) o[gr] = 1; else delete o[gr]; localStorage.setItem('gm-folded', JSON.stringify(o)); } catch (e) {} };
+      head.onclick = flip; head.onkeydown = e => { if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); flip(); } };
+      sl.append(head, sbody);
       groups[gr].forEach(p => {
         const row = make('div', 'srow'); row.dataset.id = p.id;
         const line = make('div', 'sline');
@@ -210,7 +218,7 @@ const UI = GW.UI = {
         const prev = on => () => { if(on) GW.Preview.show({ sample: p, anchor: row, side: 'right' }); else GW.Preview.hide(); };
         row.addEventListener('pointerenter', prev(true)); row.addEventListener('pointerleave', prev(false));
         b.addEventListener('focus', prev(true)); b.addEventListener('blur', prev(false));
-        line.append(b, info, add); row.append(line, why); sl.appendChild(row);
+        line.append(b, info, add); row.append(line, why); inner.appendChild(row);
       });
     });
 
