@@ -127,9 +127,9 @@ const Compat = GW.Compat = {
           add('err', 'z', `<b>teeth</b> — ring has ${ring.z}, pinion ${pin.z}: the pinion must be smaller. Need ${need('at least 8 fewer pinion teeth')} (pinion ${need('min 6 / max ' + Math.max(6, ring.z - 8))}, or ring ${need('min ' + (pin.z + 8) + ' / max 300')})`,
             isB ? { B: { z: Math.max(6, ring.z - 8) } } : { B: { z: pin.z + 8 } },
             isB ? { A: { z: pin.z + 8 } } : { A: { z: Math.max(6, ring.z - 8) } });
-        } else if(diff < 10) add('warn', 'z', `Ring and pinion differ by only ${diff} teeth — tips may touch (involute interference). 10 or more is safer.`);
+        } else if(diff < 10) add('warn', 'z', `Ring and pinion differ by only ${diff} teeth — tips may touch (involute interference). 10 or more is safer.`, ring.z - 10 >= 6 ? { [isB ? 'B' : 'A']: { z: ring.z - 10 } } : { [isB ? 'A' : 'B']: { z: pin.z + 10 } });
         const cd = C.centerDistance(A, B, true);
-        info('Ratio', `${fmt(ring.z)}:${fmt(pin.z)}  (same direction, ${fmt(pin.z / ring.z, 3)}× speed ratio)`);
+        info('Ratio', `${fmt(A.z)}:${fmt(B.z)}  (same direction, output ${fmt(A.z / B.z, 3)}× input speed)`);
         info('Center distance', `${fmt(cd.a + (B.meshOffset || 0), 3)} mm`);
         Compat.undercut(pin, issues, need);
       } else {
@@ -137,9 +137,9 @@ const Compat = GW.Compat = {
         info('Travel per turn', `${fmt(Math.PI * pin.m * pin.z, 2)} mm (pinion Ø${fmt(pin.m * pin.z, 2)} mm)`);
         info('Rack length', `${fmt(rack.z * Math.PI * rack.m, 1)} mm (${rack.z} teeth)`);
         Compat.undercut(pin, issues, need);
-        if(rack.z < 3) add('warn', 'z', 'A rack with fewer than 3 teeth barely shows the motion.');
+        if(rack.z < 3) add('warn', 'z', 'A rack with fewer than 3 teeth barely shows the motion.', rack === B ? { B: { z: 6 } } : { A: { z: 6 } });
       }
-      if(A.backlash + B.backlash < -1e-6) add('warn', 'backlash', 'Negative backlash — the teeth will bind.');
+      if(A.backlash + B.backlash < -1e-6) add('warn', 'backlash', 'Negative backlash — the teeth will bind.', { A: { backlash: 0.1 }, B: { backlash: 0.1 } });
       if(A.thick && B.thick){
         const ov = Math.min(A.thick, B.thick);
         info('Face contact', `${fmt(ov)} mm of the ${fmt(Math.max(A.thick, B.thick))} mm width`);
@@ -162,7 +162,7 @@ const Compat = GW.Compat = {
         add('err', 'spiral', `<b>spiral angle</b> — is ${fmt(B.spiral)}°, must be ${need('exactly ' + fmt(-A.spiral), '°')} (opposite hand to the partner)`, { B: { spiral: -A.spiral } }, { A: { spiral: -B.spiral } });
       const cd = (A.m * A.z / 2) / Math.sin(dA);
       if(A.thick > cd / 3 + 1e-6 || B.thick > cd / 3 + 1e-6)
-        add('warn', 'thick', `Face width is more than a third of the cone distance (${fmt(cd, 1)} mm). The small ends get thin and weak.`);
+        add('warn', 'thick', `Face width is more than a third of the cone distance (${fmt(cd, 1)} mm). The small ends get thin and weak.`, { A: { thick: Math.min(A.thick, Math.floor(cd / 3 * 10) / 10) }, B: { thick: Math.min(B.thick, Math.floor(cd / 3 * 10) / 10) } });
       info('Ratio', `${fmt(A.z)}:${fmt(B.z)}  on ${fmt(B.shaftAngle)}° shafts`);
       info('Cone distance', `${fmt(cd, 2)} mm`);
       if(A.z === B.z && Math.abs(B.shaftAngle - 90) < 0.01) info('Type', 'mitre gears (1:1 at 90°)');
@@ -174,8 +174,8 @@ const Compat = GW.Compat = {
       mismatch('pa', 'pressure angle', '°', { tol: 1e-4 });
       const crown = A.type === 'crown' ? A : B, pin = crown === A ? B : A;
       if(crown.z < pin.z * 1.5) add('warn', 'z', `A crown gear works best with at least 1.5× the pinion's teeth (${Math.ceil(pin.z * 1.5)}).`, crown === B ? { B: { z: Math.ceil(pin.z * 1.5) } } : { A: { z: Math.ceil(pin.z * 1.5) } });
-      if(pin.thick > crown.faceW + 0.01) add('warn', 'thick', `Pinion is ${fmt(pin.thick)} mm wide but the crown's teeth are only ${fmt(crown.faceW)} mm long.`);
-      info('Ratio', `${fmt(crown.z)}:${fmt(pin.z)}  — shafts cross at 90°`);
+      if(pin.thick > crown.faceW + 0.01) add('warn', 'thick', `Pinion is ${fmt(pin.thick)} mm wide but the crown's teeth are only ${fmt(crown.faceW)} mm long.`, pin === B ? { B: { thick: crown.faceW } } : { A: { thick: crown.faceW } });
+      info('Ratio', `${fmt(A.z)}:${fmt(B.z)}  (output ${fmt(A.z / B.z, 3)}× input speed), shafts cross at 90°`);
       Compat.undercut(pin, issues, need);
     }
 
@@ -196,7 +196,8 @@ const Compat = GW.Compat = {
         add('err', 'helix', `<b>helix / lead angle</b> — wheel helix is ${fmt(wheel.helix)}°, must be ${need((hand < 0 ? '−' : '') + fmt(gd, 2), '°')} to equal the worm's lead angle (${worm.starts} start${worm.starts > 1 ? 's' : ''}, Ø${fmt(worm.wormDia)}, ${worm.hand} hand)`,
           wormIsB ? (fixWorm ? { B: fixWorm } : null) : { B: fixWheel }, wormIsB ? { A: fixWheel } : (fixWorm ? { A: fixWorm } : null));
       }
-      if(wheel.z < 17 / worm.starts) add('warn', 'z', `Wheel has few teeth for ${worm.starts} start(s); expect undercut. About ${Math.ceil(17 / worm.starts)}+ is usual.`);
+      const zMin = Math.round(2 / Math.pow(Math.sin(U.rad(wheel.pa)), 2));          // undercut limit: depends on pressure angle, not on starts
+      if(wheel.z < zMin) add('warn', 'z', `Wheel has few teeth for a ${fmt(wheel.pa)}° pressure angle; expect undercut. About ${zMin}+ is usual.`, wheel === B ? { B: { z: zMin } } : { A: { z: zMin } });
       const ratio = wheel.z / worm.starts;
       info('Ratio', `${fmt(ratio, 2)}:1  (${worm.starts} start${worm.starts > 1 ? 's' : ''} → ${wheel.z} teeth)`);
       info('Center distance', `${fmt((worm.wormDia + wheel.m * wheel.z) / 2 + (B.meshOffset || 0), 3)} mm`);
@@ -207,12 +208,18 @@ const Compat = GW.Compat = {
     else if(kind === 'chain'){
       mismatch('chainPitch', 'chain pitch', ' mm', { tol: 1e-3 });
       mismatch('rollerDia', 'roller diameter', ' mm', { tol: 2e-2 });
-      if(A.z < 9 || B.z < 9) add('warn', 'z', 'Sprockets under 9 teeth make a jerky, noisy chain drive.');
+      mismatch('chainWidth', 'chain width', ' mm', { tol: 5e-3 });
+      const wide = Math.max(A.thick, B.thick), room = 0.95 * Math.min(A.chainWidth, B.chainWidth);
+      if(wide > room + 1e-6){
+        const w = Math.ceil(wide / 0.95 * 20) / 20;
+        add('err', 'chainfit', `<b>chain too narrow</b> — a sprocket is ${need(U.fmt(wide, 2), ' mm')} wide but the chain only has ${U.fmt(Math.min(A.chainWidth, B.chainWidth), 2)} mm between its plates, so the plates cut into the teeth. Widen the chain, or make the sprockets no wider than ${U.fmt(room, 2)} mm.`, { A: { chainWidth: w }, B: { chainWidth: w } });
+      }
+      if(A.z < 9 || B.z < 9) add('warn', 'z', 'Sprockets under 9 teeth make a jerky, noisy chain drive.', Object.assign({}, A.z < 9 ? { A: { z: 9 } } : null, B.z < 9 ? { B: { z: 9 } } : null));
       const rA = C.pitchR(A), rB = C.pitchR(B), d = Math.max(rA + rB + B.meshOffset, (rA + rB) * 0.6);
       Compat.driveClearance(A, B, rA, rB, d, issues, need);
       const len = C.loopLength(rA, rB, d), links = len / A.chainPitch;
       info('Ratio', `${fmt(A.z)}:${fmt(B.z)}  (same direction)`);
-      info('Chain length', `${fmt(links, 1)} links  ≈ ${Math.round(links)} (${Math.round(links) % 2 ? 'odd — needs an offset link' : 'even — good'})`);
+      info('Chain length', `${fmt(links, 1)} links  ≈ ${2 * Math.round(links / 2)} (even)`);
       info('Center distance', `${fmt(d, 2)} mm`);
     }
 
@@ -222,7 +229,7 @@ const Compat = GW.Compat = {
       ['grooveDepth', 'grooveWidth'].forEach(k => {
         if(!near(A[k], B[k], 0.12)) add('warn', k, `Tooth profile differs (${k === 'grooveDepth' ? 'groove depth' : 'groove width'} ${fmt(B[k])} vs ${fmt(A[k])} mm). Both pulleys should be the same belt profile.`, { B: { [k]: A[k] } }, { A: { [k]: B[k] } });
       });
-      if(A.z < 10 || B.z < 10) add('warn', 'z', 'Pulleys under 10 teeth wear belts quickly.');
+      if(A.z < 10 || B.z < 10) add('warn', 'z', 'Pulleys under 10 teeth wear belts quickly.', Object.assign({}, A.z < 10 ? { A: { z: 10 } } : null, B.z < 10 ? { B: { z: 10 } } : null));
       const rA = C.pitchR(A), rB = C.pitchR(B), d = Math.max(rA + rB + B.meshOffset, (rA + rB) * 0.6);
       Compat.driveClearance(A, B, rA, rB, d, issues, need);
       const len = C.loopLength(rA, rB, d), teeth = len / A.beltPitch;
@@ -234,8 +241,8 @@ const Compat = GW.Compat = {
     /* ---------------- cycloidal ---------------- */
     else if(kind === 'cyc'){
       mismatch('m', 'module', ' mm');
-      mismatch('rollR', 'rolling circle radius', ' mm', { tol: 2e-3 });
-      if(A.z < 8 || B.z < 8) add('warn', 'z', 'Cycloidal gears under 8 teeth are not practical.');
+      [A, B].forEach(w => { const p = w === A ? B : A; if(w.z > 16 && w.rollR > 0 && Math.abs(w.rollR - p.m * p.z / 4) > 0.05) add('warn', 'rollR', `<b>tip rolling circle</b> of ${w.name} should be ${need(fmt(p.m * p.z / 4, 2), ' mm')} (or 0 for automatic) to run true with ${p.name}`, w === A ? { A: { rollR: 0 } } : { B: { rollR: 0 } }); });
+      if(A.z < 8 || B.z < 8) add('warn', 'z', 'Cycloidal gears under 8 teeth are not practical.', Object.assign({}, A.z < 8 ? { A: { z: 8 } } : null, B.z < 8 ? { B: { z: 8 } } : null));
       info('Ratio', `${fmt(A.z)}:${fmt(B.z)}`);
       info('Center distance', `${fmt(A.m * (A.z + B.z) / 2 + (B.meshOffset || 0), 3)} mm`);
     }
@@ -268,7 +275,7 @@ const Compat = GW.Compat = {
           hub === B ? { B: fixHub } : { B: fixShaft }, hub === B ? { A: fixShaft } : { A: fixHub });
       }
       info('Fit', 'sliding fit: the shaft turns the hub 1:1 and can slide along its axis');
-      if(hub.backlash < 0.01 && (A.backlash + B.backlash) < 0.01) add('warn', 'backlash', 'Zero clearance — printed or machined parts will not slide. Add 0.1 mm or more.');
+      if(hub.backlash < 0.01 && (A.backlash + B.backlash) < 0.01) add('warn', 'backlash', 'Zero clearance — printed or machined parts will not slide. Add 0.1 mm or more.', hub === B ? { B: { backlash: 0.1 } } : { A: { backlash: 0.1 } });
     }
 
     // every other toothed pair has one right distance: moving off it by more than a fraction of a tooth stops them meshing
@@ -281,7 +288,7 @@ const Compat = GW.Compat = {
     if(out.supported && ['ext', 'ring', 'rack', 'bevel', 'crown', 'worm', 'cyc', 'ell'].includes(out.kind) && GW.Tol){
       [A, B].forEach(gr => {
         const mb = GW.Tol.minBacklash(gr);
-        if(mb > 0 && gr.backlash < mb - 1e-6) issues.push({ level: 'warn', id: 'backlash', text: `${gr.name || 'Gear'} has ${need(U.fmt(gr.backlash, 3), ' mm')} of backlash but a ${GW.Tol.of(gr).label.replace(/ \(.*/, '')} part needs at least ${need(U.fmt(mb, 3), ' mm')}, or the teeth will bind. "Set best-fit tolerances" fixes it on every gear.`, optB: null, optA: null });
+        if(mb > 0 && gr.backlash < mb - 1e-6) issues.push({ level: 'warn', id: 'backlash', text: `${gr.name || 'Gear'} has ${need(U.fmt(gr.backlash, 3), ' mm')} of backlash but a ${GW.Tol.of(gr).label.replace(/ \(.*/, '')} part needs at least ${need(U.fmt(mb, 3), ' mm')}, or the teeth will bind.`, optB: null, optA: null, gearFix: { id: gr.id, set: { backlash: Math.ceil(mb * 1000 - 1e-6) / 1000 } } });
       });
     }
     out.ok = !issues.some(i => i.level === 'err');
@@ -305,6 +312,12 @@ const Compat = GW.Compat = {
     }
   },
 
+  /* the face that overlaps along the helix; a herringbone is two halves, each working on its own */
+  helixFace(A, B){
+    const b = Math.min(A.thick, B.thick);
+    return A.type === 'herring' ? Math.max(0, b - U.clamp(A.vgap, 0, b - 1)) / 2 : b;
+  },
+
   contactAndClearance(A, B, cd, issues, info, need){
     const a = cd.a + (B.meshOffset || 0);
     const rA = C.radii(A), rB = C.radii(B);
@@ -318,7 +331,7 @@ const Compat = GW.Compat = {
     let total = eps;
     if(A.type === 'helical' || A.type === 'herring'){
       const beta = Math.abs(U.rad(A.helix));
-      const overlap = Math.min(A.thick, B.thick) * Math.tan(beta) / (Math.PI * A.m);
+      const overlap = Compat.helixFace(A, B) * Math.tan(beta) / (Math.PI * A.m);
       total = eps + overlap;
       info('Contact ratio', `${U.fmt(eps, 2)} profile + ${U.fmt(overlap, 2)} overlap = ${U.fmt(total, 2)}`);
     } else info('Contact ratio', U.fmt(eps, 2));

@@ -193,7 +193,7 @@ const Mount = GW.Mount = {
       if(e < 1e-6) return link.aC + phiA;
       const rA = a * (1 - e * e) / (1 - e * Math.cos(phiA)), rB = 2 * a - rA;
       const c = U.clamp((1 - a * (1 - e * e) / rB) / e, -1, 1);
-      return link.aC + (phiA >= 0 ? 1 : -1) * Math.acos(c);
+      return link.aC - (phiA >= 0 ? 1 : -1) * Math.acos(c);          // external pair: the partner turns the other way
     }
     return link.qC0 + link.kappa * (qP - link.qP0);
   }

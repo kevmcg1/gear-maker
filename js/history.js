@@ -35,14 +35,17 @@ const H = GW.History = {
     if(to < 0 || to >= H.stack.length) return false;
     const G = GW.Gears, UI = GW.UI;
     const idx = UI.sel() ? G.list.indexOf(UI.sel()) : -1;
+    const Sm = GW.Smooth, was = Sm && Sm.take();
     H.busy = true;
     try {
       G._instant = true;
       G.clear({ instant: true });
       G.fromJSON(JSON.parse(H.stack[to]));
     } finally { G._instant = false; H.busy = false; }
+    if(Sm) Sm.restore(was, 340);
     H.at = to;
     UI.selId = null;
+    const props = document.getElementById('props'); if(props) delete props.dataset.id;
     if(G.list.length) UI.select(G.list[Math.min(Math.max(idx, 0), G.list.length - 1)].id);
     UI.mark({ list: 1, props: 1, fb: 1, helpers: 1 });
     H.fire();

@@ -236,7 +236,7 @@ GW.Prof = {
      ------------------------------------------------------------ */
   ellipse(o){
     const a = o.majorA, e = U.clamp(o.ecc, 0, 0.8), z = Math.max(6, Math.round(o.z));
-    const rOf = ph => a * (1 - e * e) / (1 - e * Math.cos(ph));
+    const lobes = o.lobes || 1, rOf = ph => a * (1 - e * e) / (1 - e * Math.cos(lobes * ph));
     // arclength table
     const M = 2400, tab = new Float64Array(M + 1);
     let prev = pol(rOf(0), 0);

@@ -40,7 +40,7 @@ const Preview = GW.Preview = {
 
   forType(type){
     const k = 'type:' + type; if(Preview.cache.has(k)) return Preview.cache.get(k);
-    const g = GW.Types.defaults(type); g.name = GW.Types.TYPES[type].label;
+    const g = GW.Types.defaults(type); g.name = GW.Types.TYPES[type].label;                 // type may be a form key
     const prev = GW.Build.quality, prevD = GW.Build.draft; GW.Build.quality = Math.max(prev, 1); GW.Build.draft = false;
     let r; try { r = GW.Build.build(g); } finally { GW.Build.quality = prev; GW.Build.draft = prevD; }
     const group = new T.Group(); group.add(new T.Mesh(r.geo, Preview.solid(g, r.geo)));
@@ -51,10 +51,11 @@ const Preview = GW.Preview = {
   forSample(p){
     const k = 'sample:' + p.id; if(Preview.cache.has(k)) return Preview.cache.get(k);
     const e = { group: new T.Group(), caption: [p.name, p.note] };
-    if(p.id === 'showcase'){ e.caption = [p.name, p.note + ' (too big to preview)']; e.none = true; Preview.cache.set(k, e); return e; }
     const G = GW.Gears, saved = { list: G.list, order: G.order, root: G.root, nextId: G.nextId, dirty: G.dirty, listeners: G.listeners, stagger: G._stagger, anim: GW.Anim };
     const tmp = new T.Group(); let made = [];
+    const Dr = GW.Drives, kept = { items: Dr.items, parent: GW.Scene.drives }, loops = new T.Group();
     G.list = []; G.order = []; G.root = tmp; G.nextId = 1; G.listeners = []; G._stagger = null; GW.Anim = null;
+    Dr.items = new Map(); GW.Scene.drives = loops;
     try {
       made = p.build(0, 0);
       G.dirty = true; GW.Layout.solveAll(); GW.Layout.update(0);
@@ -65,7 +66,11 @@ const Preview = GW.Preview = {
         e.group.add(m);
       });
       e.count = G.list.length;
+      Dr.sync(); Dr.update(); e.group.add(loops);
+      const light = new T.MeshStandardMaterial({ color: 0x6b7280, metalness: 0.1, roughness: 0.75 });
+      loops.traverse(m => { if(m.isMesh && m.material.color.getHex() === 0x24262b) m.material = light; });     // a black belt vanishes on the dark card
     } finally {
+      Dr.items = kept.items; GW.Scene.drives = kept.parent;
       G.list = saved.list; G.order = saved.order; G.root = saved.root; G.nextId = saved.nextId; G.dirty = true; G.listeners = saved.listeners; G._stagger = saved.stagger; GW.Anim = saved.anim;
     }
     e.caption = [p.name, p.note + (e.count ? '  ·  ' + e.count + ' gear' + (e.count > 1 ? 's' : '') : '')];
@@ -89,9 +94,15 @@ const Preview = GW.Preview = {
         // turn about the middle of the whole build, not about one gear or the world origin
         Preview.inner.position.set(-c.x, -c.y, -c.z);
         Preview.holder.rotation.set(0, 0, 0);
-        const ext = box.getSize(new T.Vector3()).length() / 2, hh = Math.max(ext, 5) * 1.12, ww = hh * W / H;
+        const ph = 1.0; let R = 0, Z = 0;
+        const v = new T.Vector3(), take = (bb, m) => { for(let i = 0; i < 8; i++){ v.set(i & 1 ? bb.max.x : bb.min.x, i & 2 ? bb.max.y : bb.min.y, i & 4 ? bb.max.z : bb.min.z).applyMatrix4(m); R = Math.max(R, Math.hypot(v.x - c.x, v.y - c.y)); Z = Math.max(Z, Math.abs(v.z - c.z)); } };
+        e.group.updateMatrixWorld(true);
+        const back = new T.Matrix4().makeTranslation(c.x, c.y, c.z);
+        e.group.traverse(o => { if(!o.isMesh || o.isInstancedMesh) return; const geo = o.geometry; if(!geo.boundingBox) geo.computeBoundingBox(); take(geo.boundingBox, back.clone().multiply(o.matrixWorld)); });
+        R += 6; Z += 3;                                   // room for chains and belts round the outside
+        const hh = Math.max(R * Math.cos(ph) + Z * Math.sin(ph), R * H / W, 5) * 1.06, ww = hh * W / H;
         Preview.cam.left = -ww; Preview.cam.right = ww; Preview.cam.top = hh; Preview.cam.bottom = -hh; Preview.cam.updateProjectionMatrix();
-        const th = -0.55, ph = 1.0, D = 2000;
+        const th = -0.55, D = 3000;
         Preview.cam.position.set(D * Math.sin(ph) * Math.sin(th), -D * Math.sin(ph) * Math.cos(th), D * Math.cos(ph));
         Preview.cam.up.set(0, 0, 1); Preview.cam.lookAt(0, 0, 0);
       }
