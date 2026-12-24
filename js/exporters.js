@@ -81,16 +81,19 @@ const Export = GW.Export = {
   },
 
   /* scope: 'selected' | 'assembly' | 'all'     pose: 'world' | 'flat' */
-  collect(scope, pose, selId, includeDrives){
+  collect(scope, pose, selId, includeDrives, refId){
     const gears = Export.gearsFor(scope, selId).filter(g => g.mesh.visible !== false || true);
     const solids = [];
-    if(pose === 'world'){
-      gears.forEach(g => { g.mesh.updateMatrixWorld(true); solids.push({ name: Export.safe(g.name), pos: Export.bake(g.mesh, g.mesh.matrixWorld), gear: g }); });
+    if(pose === 'world' || pose === 'rel'){
+      /* 'rel': the chosen gear sits at the origin with its shaft along +Z, and every other part is placed where it really is against it */
+      const ref = pose === 'rel' ? (GW.Measure.byId(refId) || GW.Gears.get(selId) || gears[0]) : null;
+      const inv = ref ? GW.Measure.frameInv(ref) : null;
+      gears.forEach(g => { g.mesh.updateMatrixWorld(true); solids.push({ name: Export.safe(g.name), pos: Export.bake(g.mesh, inv ? inv.clone().multiply(g.mesh.matrixWorld) : g.mesh.matrixWorld), gear: g }); });
       if(includeDrives){
         gears.forEach(g => {
           const d = GW.Drives.items.get(g.id);
           if(!d || !gears.includes(g.parentId ? GW.Gears.get(g.parentId) : null)) return;
-          const arrs = d.parts.map(p => Export.bakeInstanced(p.mesh));
+          const arrs = d.parts.map(p => { const a = Export.bakeInstanced(p.mesh); if(inv){ const v = new T.Vector3(); for(let i = 0; i < a.length; i += 3){ v.set(a[i], a[i + 1], a[i + 2]).applyMatrix4(inv); a[i] = v.x; a[i + 1] = v.y; a[i + 2] = v.z; } } return a; });
           const total = arrs.reduce((s, a) => s + a.length, 0), all = new Float32Array(total);
           let o = 0; arrs.forEach(a => { all.set(a, o); o += a.length; });
           solids.push({ name: (d.kind === 'chain' ? 'Chain_' : 'Belt_') + Export.safe(g.name), pos: all, drive: true });
@@ -190,8 +193,15 @@ const Export = GW.Export = {
 
   /* ------------------------------------------------------------------ STEP (AP214 boundary representation)
      Each region of flat triangles becomes one planar ADVANCED_FACE, each closed shell one
-     MANIFOLD_SOLID_BREP. Curved surfaces stay as many small flat faces (a faceted solid). */
-  step(solids, name){
+     MANIFOLD_SOLID_BREP. Straight-cut (extruded) outlines get real curved faces from curved.js: circles become cylinders,
+     smooth strips (tooth flanks) become B-spline extrusions. Twisted shapes stay as small flat faces. */
+  /* curved faces when the shell is a plain extrusion; checked edge by edge, and the all-flat version is written if anything does not close */
+  step(solids, name, opts){
+    const want = !(opts && opts.curved === false) && !!(GW.Curved && GW.Curved.on);
+    if(want){ try{ const r = Export._step(solids, name, true); if(r.ok) return r.data; }catch(e){ console.warn('curved STEP failed, writing flat faces', e); } }
+    return Export._step(solids, name, false).data;
+  },
+  _step(solids, name, curved){
     const L = [];
     let id = 0;
     const E = s => { L.push(`#${++id}=${s};`); return id; };
@@ -219,7 +229,9 @@ const Export = GW.Export = {
       let d = dirs.get(k); if(d === undefined){ d = E(`DIRECTION('',(${f(x)},${f(y)},${f(z)}))`); dirs.set(k, d); }
       return d;
     };
-    const breps = [];
+    const breps = [], use = new Map();
+    let ok = true;
+    const mark = (ec, fwd) => { let u = use.get(ec); if(!u){ u = [0, 0]; use.set(ec, u); } u[fwd ? 0 : 1]++; };
     solids.forEach(sol => {
       GW.Brep.build(sol.pos).forEach((shell, si) => {
         const V = shell.V, nV = V.length / 3;
@@ -235,12 +247,56 @@ const Export = GW.Export = {
             const line = E(`LINE('',#${cp(lo)},#${vec})`);
             ec = E(`EDGE_CURVE('',#${vp(lo)},#${vp(hi)},#${line},.T.)`); ecs.set(k, ec);
           }
+          mark(ec, a === lo);
           return E(`ORIENTED_EDGE('',*,*,#${ec},${a === lo ? '.T.' : '.F.'})`);
         };
         const faceIds = [];
-        shell.faces.forEach(face => {
+        const plan = curved ? GW.Curved.plan(shell) : null;
+        const pt = v => [V[v*3], V[v*3+1], V[v*3+2]];
+        const cpId = p => E(`CARTESIAN_POINT('',(${f(p[0])},${f(p[1])},${f(p[2])}))`);
+        const edgesAt = new Map();                                   // run edges, found by the vertex they start or end at
+        const addAt = (v, e, end) => { const k = v * 2 + end; let l = edgesAt.get(k); if(!l){ l = []; edgesAt.set(k, l); } l.push(e); };
+        /* one curved edge along a strip: a circle arc or a B-spline, with its end vertices */
+        const runEdge = (chain, run, hiSide) => {
+          const lift = hiSide ? (run.zhi - run.zlo) : 0, up = plan.up, sh = p => [p[0] + up[0] * lift, p[1] + up[1] * lift, p[2] + up[2] * lift];
+          let curve;
+          if(run.circle){
+            const c = sh(run.circle.c), a = run.circle.a, r0 = pt(chain[0]), rd = (() => { const d = [r0[0] - run.circle.c[0], r0[1] - run.circle.c[1], r0[2] - run.circle.c[2]], k = d[0]*a[0] + d[1]*a[1] + d[2]*a[2]; const x = [d[0] - k*a[0], d[1] - k*a[1], d[2] - k*a[2]], l = Math.hypot(x[0], x[1], x[2]) || 1; return [x[0]/l, x[1]/l, x[2]/l]; })();
+            const ap = E(`AXIS2_PLACEMENT_3D('',#${cpId(c)},#${dir(a[0], a[1], a[2])},#${dir(rd[0], rd[1], rd[2])})`);
+            curve = E(`CIRCLE('',#${ap},${f(run.circle.r)})`);
+          } else {
+            const bs = run.spline || (run.spline = GW.Curved.interpolate(run.low.map(pt)));
+            const cps = bs.cps.map(p => cpId(sh(p)));
+            curve = E(`B_SPLINE_CURVE_WITH_KNOTS('',${bs.deg},(${cps.map(c => '#' + c).join(',')}),.UNSPECIFIED.,.F.,.F.,(${bs.mult.join(',')}),(${bs.knots.map(f).join(',')}),.UNSPECIFIED.)`);
+          }
+          const ec = E(`EDGE_CURVE('',#${vp(chain[0])},#${vp(chain[chain.length - 1])},#${curve},.T.)`);
+          const rec = { chain, ec, curve };
+          addAt(chain[0], rec, 0); addAt(chain[chain.length - 1], rec, 1);
+          return rec;
+        };
+        const orient = (rec, fwd) => { mark(rec.ec, fwd); return E(`ORIENTED_EDGE('',*,*,#${rec.ec},${fwd ? '.T.' : '.F.'})`); };
+        if(plan) plan.runs.forEach(run => { run.lo = runEdge(run.low, run, false); run.hi = runEdge(run.high, run, true); });
+        /* edges of a cap boundary: a whole strip of vertices becomes one curved edge */
+        const loopEdges = loop => {
+          const n = loop.length, res = [];
+          let r0 = 0;
+          if(plan){ r0 = loop.findIndex(v => edgesAt.has(v * 2) || edgesAt.has(v * 2 + 1)); if(r0 < 0) r0 = 0; }
+          const at = i => loop[(r0 + i) % n];
+          for(let i = 0; i < n;){
+            let hit = null;
+            if(plan){
+              for(const e of edgesAt.get(at(i) * 2) || []){ const c = e.chain; if(c.length - 1 <= n - i && c.every((v, k) => at(i + k) === v)){ hit = [e, true, c.length - 1]; break; } }
+              if(!hit) for(const e of edgesAt.get(at(i) * 2 + 1) || []){ const c = e.chain, m = c.length; if(m - 1 <= n - i && c.every((v, k) => at(i + k) === c[m - 1 - k])){ hit = [e, false, m - 1]; break; } }
+            }
+            if(hit){ res.push(orient(hit[0], hit[1])); i += hit[2]; }
+            else { res.push(edge(at(i), at(i + 1))); i++; }
+          }
+          return res;
+        };
+        shell.faces.forEach((face, fi) => {
+          if(plan && plan.drop.has(fi)) return;
           const bounds = face.loops.map((loop, li) => {
-            const oes = loop.map((v, i) => edge(v, loop[(i + 1) % loop.length]));
+            const oes = loopEdges(loop);
             let list = ''; for(let i = 0; i < oes.length; i++) list += (i ? (i % 12 === 0 ? ',\n' : ',') : '') + '#' + oes[i];
             const el = E(`EDGE_LOOP('',(${list}))`);
             return E(li === 0 ? `FACE_OUTER_BOUND('',#${el},.T.)` : `FACE_BOUND('',#${el},.T.)`);
@@ -255,12 +311,30 @@ const Export = GW.Export = {
           const pl = E(`PLANE('',#${ap})`);
           faceIds.push(E(`ADVANCED_FACE('',(${bounds.map(b => '#' + b).join(',')}),#${pl},.T.)`));
         });
+        if(plan) plan.runs.forEach(run => {
+          const A = run.low[0], B = run.low[run.low.length - 1], hA = run.high[0], hB = run.high[run.high.length - 1];
+          const oes = [orient(run.lo, true), edge(B, hB), orient(run.hi, false), edge(hA, A)];
+          const el = E(`EDGE_LOOP('',(${oes.map(o => '#' + o).join(',')}))`);
+          const bound = E(`FACE_OUTER_BOUND('',#${el},.T.)`);
+          let surf, same = '.T.';
+          if(run.circle){
+            const c = run.circle, a = c.a, r0 = pt(run.low[0]), d = [r0[0] - c.c[0], r0[1] - c.c[1], r0[2] - c.c[2]], k = d[0]*a[0] + d[1]*a[1] + d[2]*a[2], x = [d[0] - k*a[0], d[1] - k*a[1], d[2] - k*a[2]], l = Math.hypot(x[0], x[1], x[2]) || 1;
+            const ap = E(`AXIS2_PLACEMENT_3D('',#${cpId(c.c)},#${dir(a[0], a[1], a[2])},#${dir(x[0]/l, x[1]/l, x[2]/l)})`);
+            surf = E(`CYLINDRICAL_SURFACE('',#${ap},${f(c.r)})`);
+            same = c.out ? '.T.' : '.F.';
+          } else {
+            const up = plan.up, vec = E(`VECTOR('',#${dir(up[0], up[1], up[2])},${f(run.zhi - run.zlo)})`);
+            surf = E(`SURFACE_OF_LINEAR_EXTRUSION('',#${run.lo.curve},#${vec})`);
+          }
+          faceIds.push(E(`ADVANCED_FACE('',(#${bound}),#${surf},${same})`));
+        });
         let list = '';
         for(let i = 0; i < faceIds.length; i++) list += (i ? (i % 12 === 0 ? ',\n' : ',') : '') + '#' + faceIds[i];
         const cs = E(`CLOSED_SHELL('',(${list}))`);
         breps.push(E(`MANIFOLD_SOLID_BREP('${Export.safe(sol.name)}${si ? '_' + (si + 1) : ''}',#${cs})`));
       });
     });
+    use.forEach(u => { if(u[0] !== 1 || u[1] !== 1) ok = false; });
     const rep = E(`ADVANCED_BREP_SHAPE_REPRESENTATION('',(#${axis},${breps.map(b => '#' + b).join(',')}),#${ctx})`);
     E(`SHAPE_DEFINITION_REPRESENTATION(#${pds},#${rep})`);
     const header = [
@@ -269,13 +343,14 @@ const Export = GW.Export = {
       `FILE_NAME('${pname}.step','${new Date().toISOString().slice(0, 19)}',('Gear Maker'),(''),'Gear Maker','Gear Maker','');`,
       "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));", 'ENDSEC;', 'DATA;'
     ];
-    return new TextEncoder().encode(header.join('\n') + '\n' + L.join('\n') + '\nENDSEC;\nEND-ISO-10303-21;\n');
+    return { data: new TextEncoder().encode(header.join('\n') + '\n' + L.join('\n') + '\nENDSEC;\nEND-ISO-10303-21;\n'), ok };
   },
 
   /* ------------------------------------------------------------------ build a download */
   /* opts: {format:'stl'|'stla'|'obj'|'step', scope, pose, zip, name} -> [{name, data(Uint8Array), mime}] */
   files(opts, selId){
-    const solids = Export.collect(opts.scope, opts.pose, selId, opts.drives !== false && opts.pose === 'world');
+    const inFrame = opts.pose === 'world' || opts.pose === 'rel';
+    const solids = Export.collect(opts.scope, opts.pose, selId, opts.drives !== false && inFrame, opts.refId);
     if(!solids.length) return [];
     const base = Export.safe(opts.name || 'gear-maker');
     const ext = { stl: 'stl', stla: 'stl', obj: 'obj', step: 'step' }[opts.format];
@@ -286,12 +361,29 @@ const Export = GW.Export = {
       if(opts.format === 'obj') return [{ name: nm + '.obj', data: Export.obj(list), mime: 'text/plain' }];
       return [{ name: nm + '.step', data: Export.step(list, nm), mime: 'application/step' }];
     };
+    let out;
+    const rows = [];
     if(opts.split && solids.length > 1){
-      const files = [];
-      solids.forEach(s => files.push(...one([s])));
-      return files;
+      out = [];
+      const pad = n => String(n).padStart(2, '0'), numbered = opts.table || opts.pose === 'rel';
+      solids.forEach((s, i) => {
+        const fs = one([s]);
+        if(numbered) fs.forEach(f => { f.name = pad(i + 1) + '_' + f.name; });
+        if(s.gear) rows.push({ id: s.gear.id, file: fs[0].name });
+        out.push(...fs);
+      });
+    } else {
+      out = one(solids);
+      solids.forEach(s => { if(s.gear) rows.push({ id: s.gear.id, file: out[0].name }); });
     }
-    return one(solids);
+    if(opts.table && GW.Measure){
+      /* the positions table: where each part sits in the same frame the files were saved in, in assembly order */
+      const P = GW.Measure.positions(opts.pose === 'rel' ? (GW.Measure.byId(opts.refId) || GW.Gears.get(selId) || solids[0].gear || {}).id : null, solids.filter(s => s.gear).map(s => s.gear));
+      P.rows.forEach(r => { const m = rows.find(x => x.id === r.id); if(m) r.file = m.file; });
+      const enc = s => new TextEncoder().encode(s);
+      out.push({ name: 'positions.csv', data: enc(GW.Measure.csv(P)), mime: 'text/csv' }, { name: 'positions.json', data: enc(GW.Measure.json(P)), mime: 'application/json' });
+    }
+    return out;
   },
 
   download(files, zipName){

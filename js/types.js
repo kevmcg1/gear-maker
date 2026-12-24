@@ -6,15 +6,15 @@
 
 /* ---- presets ---- */
 const CHAIN = {
-  '#25 (6.35 mm)':   { chainPitch: 6.35,   rollerDia: 3.30 },
-  '#35 (9.525 mm)':  { chainPitch: 9.525,  rollerDia: 5.08 },
-  '#40 / 08A (12.7)':{ chainPitch: 12.7,   rollerDia: 7.92 },
-  '#50 / 10A (15.875)':{ chainPitch: 15.875, rollerDia: 10.16 },
-  '#60 / 12A (19.05)':{ chainPitch: 19.05,  rollerDia: 11.91 },
-  '#80 / 16A (25.4)':{ chainPitch: 25.4,   rollerDia: 15.88 },
-  'ISO 06B (9.525)': { chainPitch: 9.525,  rollerDia: 6.35 },
-  'ISO 08B (12.7)':  { chainPitch: 12.7,   rollerDia: 8.51 },
-  'Bicycle 1/2 x 1/8':{ chainPitch: 12.7,  rollerDia: 7.75 },
+  '#25 (6.35 mm)':   { chainPitch: 6.35,   rollerDia: 3.30, chainWidth: 3.18 },
+  '#35 (9.525 mm)':  { chainPitch: 9.525,  rollerDia: 5.08, chainWidth: 4.78 },
+  '#40 / 08A (12.7)':{ chainPitch: 12.7,   rollerDia: 7.92, chainWidth: 7.85 },
+  '#50 / 10A (15.875)':{ chainPitch: 15.875, rollerDia: 10.16, chainWidth: 9.4 },
+  '#60 / 12A (19.05)':{ chainPitch: 19.05,  rollerDia: 11.91, chainWidth: 12.57 },
+  '#80 / 16A (25.4)':{ chainPitch: 25.4,   rollerDia: 15.88, chainWidth: 15.75 },
+  'ISO 06B (9.525)': { chainPitch: 9.525,  rollerDia: 6.35, chainWidth: 5.72 },
+  'ISO 08B (12.7)':  { chainPitch: 12.7,   rollerDia: 8.51, chainWidth: 7.75 },
+  'Bicycle 1/2 x 1/8':{ chainPitch: 12.7,  rollerDia: 7.75, chainWidth: 3.3 },
   'custom': null
 };
 const BELT = {
@@ -95,6 +95,7 @@ const PARAMS = {
 
   chainPreset:['Chain size', 'sel', 'Chain', null, null, null, Object.keys(CHAIN)],
   chainPitch: ['Chain pitch', 'num', 'Chain', 3, 60, 0.005, 'mm', 'Must match the chain (and the other sprocket).'],
+  chainWidth: ['Chain inner width', 'num', 'Chain', 1, 60, 0.05, 'mm', 'Width between the inner link plates. The sprocket teeth must fit inside it.'],
   rollerDia:  ['Roller Ø', 'num', 'Chain', 1, 40, 0.01, 'mm', ''],
   tipRelief:  ['Tip relief', 'num', 'Chain', 0, 5, 0.1, 'mm', 'Shaves the tooth tips.'],
 
@@ -160,10 +161,10 @@ const TYPES = {
   spiralbevel:{ label: 'Spiral bevel', group: 'Crossing shafts', desc: 'Curved-tooth bevel: smoother and stronger.', keys: [...TOOTH, 'cone', 'spiral', ...SOLID], defaults: { thick: 8, z: 20, spiral: 30 } },
   crown:      { label: 'Crown / face gear', group: 'Crossing shafts', desc: 'Teeth on the flat face. Mates with a spur pinion at 90°.', keys: ['m', 'z', 'pa', 'ha', 'hf', 'backlash', 'faceW', 'thick', 'bore', 'keyW', 'keyD', 'dFlat'], defaults: { z: 40, thick: 5, faceW: 10, bore: 8 } },
   worm:       { label: 'Worm', group: 'Crossing shafts', desc: 'A screw thread that drives a worm wheel. Big ratios.', keys: ['m', 'pa', 'ha', 'hf', 'backlash', 'starts', 'wormDia', 'hand', 'thick', 'bore', 'keyW', 'keyD', 'dFlat'], defaults: { thick: 40, wormDia: 16, bore: 5, z: 1, starts: 1, hand: 'right' } },
-  wormwheel:  { label: 'Worm wheel', group: 'Crossing shafts', desc: 'The big wheel that a worm drives.', keys: [...TOOTH, 'helix', 'throatR', ...BODY], defaults: { z: 30, thick: 8, helix: 5.71, throatR: 0 } },
-  sprocket:   { label: 'Chain sprocket', group: 'Flexible drives', desc: 'Roller-chain sprocket. Pair it for a chain drive.', keys: ['z', 'chainPreset', 'chainPitch', 'rollerDia', 'tipRelief', ...BODY], defaults: { z: 18, thick: 5, bore: 8 } },
+  wormwheel:  { label: 'Worm wheel', group: 'Crossing shafts', desc: 'The big wheel that a worm drives.', keys: [...TOOTH, 'helix', 'throatR', ...BODY], defaults: { z: 30, thick: 8, helix: 5.71, throatR: 6 } },
+  sprocket:   { label: 'Chain sprocket', group: 'Flexible drives', desc: 'Roller-chain sprocket. Pair it for a chain drive.', keys: ['z', 'chainPreset', 'chainPitch', 'rollerDia', 'chainWidth', 'tipRelief', ...BODY], defaults: { z: 18, thick: 7, bore: 8 } },
   pulley:     { label: 'Timing pulley', group: 'Flexible drives', desc: 'Toothed belt pulley (GT2, HTD, XL...) with optional flanges.', keys: ['z', 'beltPreset', 'beltPitch', 'pitchLineDiff', 'grooveDepth', 'grooveWidth', 'flange', 'flangeD', 'flangeT', ...BODY], defaults: { z: 20, thick: 8, bore: 5, hubDia: 10, hubUp: 6, flange: 'both' } },
-  cycloid:    { label: 'Cycloidal (clock)', group: 'Special profiles', desc: 'Clock and watch gearing with epi/hypocycloid teeth.', keys: ['m', 'z', 'ha', 'hf', 'backlash', 'rollR', ...BODY], defaults: { m: 1.5, z: 30, ha: 1, hf: 1.25, rollR: 4.5, thick: 3, bore: 4 } },
+  cycloid:    { label: 'Cycloidal (clock)', group: 'Special profiles', desc: 'Clock and watch gearing with epi/hypocycloid teeth.', keys: ['m', 'z', 'ha', 'hf', 'backlash', 'rollR', ...BODY], defaults: { m: 1.5, z: 30, ha: 1, hf: 1.25, rollR: 0, thick: 3, bore: 4 } },
   elliptical: { label: 'Elliptical', group: 'Special profiles', desc: 'Non-circular pair: speed pulses as it turns.', keys: ['z', 'majorA', 'ecc', 'pa', 'ha', 'hf', 'backlash', 'phase', ...BODY], defaults: { z: 36, majorA: 30, ecc: 0.25, ha: 0.8, hf: 1, backlash: 0.35, phase: 0, bore: 5, thick: 6 } },
   spline:     { label: 'Spline shaft', group: 'Special profiles', desc: 'Involute spline, slides into a spline hub.', keys: [...TOOTH, 'thick', 'bore', 'chamfer'], defaults: { m: 1.5, z: 20, pa: 30, ha: 0.5, hf: 0.75, x: 0, fillet: 0.5, thick: 25, bore: 0, backlash: 0.05 } },
   splinehub:  { label: 'Spline hub', group: 'Special profiles', desc: 'Internal spline that a spline shaft slides into.', keys: [...TOOTH, 'thick', 'rimW', 'chamfer'], defaults: { m: 1.5, z: 20, pa: 30, ha: 0.5, hf: 0.75, x: 0, fillet: 0.5, thick: 12, rimW: 5, backlash: 0.05 } }
@@ -175,17 +176,17 @@ Object.keys(TYPES).forEach(k => { TYPES[k].short = SHORT[k]; });
 
 /* global defaults every gear starts from */
 const BASE = {
-  name: '', type: 'spur',
+  name: '', type: 'spur', gearbox: '', gbRole: '',
   m: 2, z: 20, pa: 20, ha: 1, hf: 1.25, x: 0, backlash: 0.1, fillet: 0.3,
   helix: 0, spiral: 30, cone: 45, vgap: 0,
   thick: 8, bodyStyle: 'solid', rimW: 4, webT: 3, webOff: 0, spokes: 5, spokeW: 5,
   holeN: 0, holeD: 6, holePCD: 0, chamfer: 0, barH: 8, faceW: 10,
   bore: 6, keyW: 0, keyD: 0, dFlat: 0, hubDia: 0, hubUp: 0, hubDown: 0,
   starts: 1, wormDia: 16, hand: 'right', throatR: 0,
-  chainPreset: '#40 / 08A (12.7)', chainPitch: 12.7, rollerDia: 7.92, tipRelief: 0,
+  chainPreset: '#40 / 08A (12.7)', chainPitch: 12.7, rollerDia: 7.92, chainWidth: 7.85, tipRelief: 0,
   beltPreset: 'GT2 2 mm', beltPitch: 2, pitchLineDiff: 0.254, grooveDepth: 0.75, grooveWidth: 1.15,
   flange: 'none', flangeD: 0, flangeT: 1.2,
-  rollR: 6, majorA: 25, ecc: 0.3, phase: 0,
+  rollR: 0, majorA: 25, ecc: 0.3, phase: 0,
   px: 0, py: 0, pz: 0, rx: 0, ry: 0, rz: 0,
   rpm: 12,
   tolerance: 'machined', tolAdd: 0, finish: 'brass', surface: 'smooth', color: '#c9a24b', metal: 0.55, rough: 0.45, opacity: 1, wire: false, visible: true,

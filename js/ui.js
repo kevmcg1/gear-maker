@@ -60,11 +60,19 @@ const UI = GW.UI = {
     btn.addEventListener('keyup', stop);
     // feedback strip
     $('fbToggle').onclick = () => UI.toggleFeedback();
+    setTimeout(() => UI.watchColumns(), 0);
     document.querySelectorAll('#views [data-view]').forEach(b => b.onclick = () => { b.dataset.view === 'fit' ? GW.Scene.fit() : GW.Scene.view(b.dataset.view); });
   },
 
   drawer(side){
     const app = $('app');
+    // wide screens: the panel sits beside the picture, so the button tucks it away and brings it back
+    if(!window.matchMedia('(max-width:980px)').matches){
+      if(!side) return;                                    // "close the drawers" means nothing here
+      const hidden = app.classList.toggle('no-' + side), b = $(side === 'right' ? 'openRight' : 'openLeft');
+      if(b) b.setAttribute('aria-pressed', !hidden);
+      return;
+    }
     app.classList.toggle('show-left', side === 'left' && !app.classList.contains('show-left'));
     app.classList.toggle('show-right', side === 'right' && !app.classList.contains('show-right'));
   },
@@ -88,7 +96,9 @@ const UI = GW.UI = {
       return;
     }
     if(e.target.matches && e.target.matches('input,select,textarea')) return;
-    if((e.key === 'Delete' || e.key === 'Backspace') && UI.selId && !document.querySelector('.modal-bg.show')){ e.preventDefault(); UI.deleteSel(); }
+    if((e.key === 'Delete' || e.key === 'Backspace') && UI.selId && !document.querySelector('.modal-bg.show')){ e.preventDefault(); if(GW.Multi.ids.size > 1) GW.Multi.remove(); else UI.deleteSel(); }
+    else if((e.key === 'd' || e.key === 'D') && UI.sel()) GW.Driver.set(UI.sel());
+    else if(e.key === 'r' || e.key === 'R') GW.Driver.reverse(UI.sel());
     else if(e.key === ' '){ e.preventDefault(); UI.setPlaying(!G().spin); }
     else if(e.key === 'f' || e.key === 'F') GW.Scene.fit();
     else if(e.key === 'g' || e.key === 'G') GW.Scene.setGrid(!GW.Scene.gridOn);
@@ -115,15 +125,45 @@ const UI = GW.UI = {
 
   /* ================================================================== marking work to do
      (everything redraws on the next frame, however many changes came in) */
-  mark(f){ for(const k in f) if(f[k]) UI._dirty[k] = 1;                     // a request is never cancelled by a later "false"
+  mark(f){ for(const k in f) if(f[k]) UI._dirty[k] = 1;                     // a request is never canceled by a later "false"
     if(!UI._tick){ UI._tick = requestAnimationFrame(() => { UI._tick = 0; UI.process(); }); } },
   process(){
     const d = UI._dirty; UI._dirty = {};
+    // picking a gear, or clicking off it, swaps whole panels: cross-fade them instead of snapping
+    const swap = (d.props || d.fb) && UI._shown !== undefined && UI._shown !== UI.selId ? UI.fadeFrom([$('right'), $('feedback')]) : null;
     if(d.list) UI.renderList();
     if(d.props) UI.buildProps(); else if(d.sync) UI.syncProps();
     if(d.fb) UI.renderFeedback();
     if(d.helpers) GW.Scene.updateHelpers(UI.sel());
     UI.updateEmpty();
+    if(swap) UI.fadeTo(swap);
+    if(d.props || d.fb) UI._shown = UI.selId;
+  },
+  /* keep a picture of each panel as it was, lay it over the new one and let it fade away */
+  fadeFrom(list){
+    return list.map(el => {
+      const r = el.getBoundingClientRect();
+      if(!r.width || !r.height || r.right <= 1 || r.left >= window.innerWidth - 1 || getComputedStyle(el).visibility === 'hidden' || !el.animate) return null;
+      if(el._ghost) el._ghost.remove();
+      const ghost = el.cloneNode(true), top = el.scrollTop, z = +getComputedStyle(el).zIndex || 6;
+      ghost.classList.add('ghost'); ghost.setAttribute('aria-hidden', 'true'); ghost.inert = true;
+      Object.assign(ghost.style, { position: 'fixed', left: r.left + 'px', bottom: window.innerHeight - r.bottom + 'px', top: 'auto', right: 'auto', width: r.width + 'px', height: r.height + 'px', margin: 0, transform: 'none', overflow: 'hidden', pointerEvents: 'none', zIndex: z + 1, boxSizing: 'border-box' });
+      el.after(ghost); ghost.scrollTop = top; el._ghost = ghost;
+      return { el, ghost, h: r.height };
+    }).filter(Boolean);
+  },
+  fadeTo(list){
+    const ease = 'cubic-bezier(.22,.61,.36,1)';
+    list.forEach(({ el, ghost, h }) => {
+      const h1 = el.getBoundingClientRect().height;
+      if(Math.abs(h1 - h) > 2){                              // the panel changes height: glide there, and the picture follows
+        const o = { duration: 360, easing: ease };
+        el.animate([{ height: h + 'px', minHeight: 0, maxHeight: 'none', overflow: 'hidden' }, { height: h1 + 'px', minHeight: 0, maxHeight: 'none', overflow: 'hidden' }], o);
+        ghost.animate([{ height: h + 'px' }, { height: h1 + 'px' }], o);
+      }
+      const a = ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 320, easing: ease, fill: 'forwards' });
+      a.onfinish = a.oncancel = () => ghost.remove();
+    });
   },
   onChange(what, g){
     if(what !== 'soft') GW.History.touch();
@@ -137,6 +177,7 @@ const UI = GW.UI = {
 
   /* ================================================================== selection */
   select(id){
+    if(GW.Multi.ids.size){ GW.Multi.clear(); UI.mark({ list: 1, fb: 1 }); }
     if(UI.selId === id) return;
     UI.selId = id;
     const g = UI.sel();
@@ -150,8 +191,8 @@ const UI = GW.UI = {
     G().list.forEach(g => {
       const st = UI.statusOf(g);
       const w = g._w || (g._w = { sel: 0, bad: 0, hov: 0 });
-      w.sel = GW.Anim.chase(w.sel, g.id === UI.selId ? 1 : 0, 0.18);
-      w.bad = GW.Anim.chase(w.bad, st && !st.ok && g.id !== UI.selId ? 1 : 0, 0.12);
+      w.sel = GW.Anim.chase(w.sel, g.id === UI.selId || GW.Multi.has(g.id) ? 1 : 0, 0.18);
+      w.bad = GW.Anim.chase(w.bad, (st && !st.ok || GW.Clash.has(g.id)) && g.id !== UI.selId ? 1 : 0, 0.12);
       w.hov = GW.Anim.chase(w.hov, GW.Scene.hoverId === g.id && g.id !== UI.selId ? 1 : 0, 0.25);
       const m = g.mesh.material;
       m.emissive.setRGB(0.03 * w.sel + 0.3 * w.bad + 0.03 * w.hov, 0.07 * w.sel + 0.05 * w.bad + 0.045 * w.hov, 0.17 * w.sel + 0.045 * w.bad + 0.08 * w.hov);
@@ -270,8 +311,22 @@ const UI = GW.UI = {
       GW.History.busy = false; GW.History.touch();
     };
     GW.History.busy = true;
-    if(replace && G().list.length){ const n = G().list.length; G().clear({ stagger: 35 }); UI.selId = null; UI.mark({ props: 1, list: 1, fb: 1, helpers: 1 }); setTimeout(build, 260 + 35 * n); }
+    if(replace && G().list.length){ UI.leave(); build(); GW.History.busy = false; }
     else build();
+  },
+  /* the old gears stay as ghosts that fade and fall back while the new ones arrive, so there is never a blank gap */
+  leave(){
+    const old = new THREE.Group(), mats = [];
+    G().list.forEach(g => {
+      if(!g.mesh.visible) return;
+      const m = g.mesh.material.clone(); m.transparent = true; m.depthWrite = false; mats.push([m, m.opacity]);
+      const c = new THREE.Mesh(g.mesh.geometry, m); c.position.copy(g.mesh.position); c.quaternion.copy(g.mesh.quaternion); c.scale.copy(g.mesh.scale); old.add(c);
+    });
+    G().clear({ instant: true }); UI.selId = null; UI.mark({ props: 1, list: 1, fb: 1, helpers: 1 });
+    GW.Scene.root.parent.add(old);
+    GW.Anim.tween(520, (p, e) => { mats.forEach(([m, o]) => { m.opacity = o * (1 - e); }); old.position.z = -30 * e; }, { ease: 'out', done: () => { old.parent && old.parent.remove(old); mats.forEach(([m]) => m.dispose()); } });
+    const d = GW.Scene.drives;
+    if(d){ d.visible = false; clearTimeout(UI._dt); UI._dt = setTimeout(() => { d.visible = true; const list = new Map(); d.traverse(x => { if(x.isMesh && !list.has(x.material)) list.set(x.material, [x.material.opacity, x.material.transparent]); }); GW.Anim.tween(320, (p, e) => list.forEach(([o], m) => { m.transparent = true; m.opacity = o * e; }), { done: () => list.forEach(([o, t], m) => { m.opacity = o; m.transparent = t; }) }); }, 380); }
   },
 
   resetAll(){
@@ -300,15 +355,16 @@ const UI = GW.UI = {
     let i = 0;
     const draw = (g, depth) => {
       const st = UI.statusOf(g);
-      const b = make('button', 'grow' + (g.id === UI.selId ? ' sel' : '') + (g.visible === false ? ' hidden-g' : ''));
+      const b = make('button', 'grow' + (g.id === UI.selId || GW.Multi.has(g.id) ? ' sel' : '') + (g.visible === false ? ' hidden-g' : ''));
+      b.dataset.id = g.id;
       b.style.marginLeft = depth * 12 + 'px'; b.style.width = `calc(100% - ${depth * 12}px)`;
       if(UI._seen.has(g.id)) b.style.animation = 'none'; else { b.style.animationDelay = (i++ * 40) + 'ms'; UI._seen.add(g.id); }
-      b.innerHTML = `<span class="dot ${st ? (st.ok ? 'ok' : 'bad') : ''}"></span><span class="nm">${esc(g.name)}</span><span class="sub">${TYPES[g.type].short}${g.type !== 'rack' && g.type !== 'worm' ? ' · ' + g.z + 't' : ''}</span>`;
+      b.innerHTML = `<span class="dot ${st ? (st.ok ? 'ok' : 'bad') : ''}"></span><span class="nm">${esc(g.name)}</span><span class="sub">${Types.of(g).short}${g.type !== 'rack' && g.type !== 'worm' ? ' · ' + g.z + 't' : ''}</span>`;
       const eye = make('span', 'eye', g.visible === false ? ICON.eyeOff : ICON.eye);
       eye.setAttribute('role', 'button'); eye.setAttribute('aria-label', 'Show or hide ' + g.name);
       eye.onclick = e => { e.stopPropagation(); G().set(g, 'visible', g.visible === false); UI.mark({ list: 1, helpers: 1 }); };
       b.appendChild(eye);
-      b.onclick = () => { UI.select(g.id); if(window.innerWidth <= 980) UI.drawer('right'); };
+      b.onclick = e => { if(e.shiftKey){ GW.Multi.toggle(g.id); return; } GW.Multi.clear(); UI.select(g.id); UI.mark({ list: 1, fb: 1 }); if(window.innerWidth <= 980) UI.drawer('right'); };
       b.onpointerenter = () => { GW.Scene.hoverId = g.id; }; b.onpointerleave = () => { GW.Scene.hoverId = null; };
       box.appendChild(b);
       G().children(g.id).forEach(k => draw(k, depth + 1));
@@ -320,6 +376,7 @@ const UI = GW.UI = {
   buildProps(){
     const host = $('props'), g = UI.sel();
     const keepScroll = host.dataset.id === String(UI.selId) ? $('right').scrollTop : 0;
+    if(host.dataset.id !== String(UI.selId)) UI.fadeIn(host);
     host.innerHTML = ''; UI.ctl = {}; host.dataset.id = UI.selId;
     if(!g){
       host.innerHTML = '<div class="none"><b>No gear selected</b>Click a gear in the 3D view or in the list.<br>Every setting appears here and changes live.</div>';
@@ -329,7 +386,7 @@ const UI = GW.UI = {
     host.appendChild(make('div', null, '')).id = 'adj';
     host.appendChild(UI.connGroup(g));
 
-    const keys = TYPES[g.type].keys.concat(Types.ALWAYS);
+    const keys = Types.of(g).keys.concat(Types.ALWAYS);
     const decl = Object.keys(PARAMS);
     Types.GROUP_ORDER.forEach(gr => {
       if(gr === 'Mesh' || gr === 'Identity') return;
@@ -373,7 +430,7 @@ const UI = GW.UI = {
     ib(ICON.trash, 'Delete\nShortcut: Delete key.', () => UI.deleteSel(), 'danger');
     top.appendChild(act); h.appendChild(top);
     const sub = make('div', 'ph-sub');
-    sub.innerHTML = `<span class="tag">${TYPES[g.type].label}</span> <span id="phDesc" style="margin-left:4px">${esc(TYPES[g.type].desc)}</span>`;
+    sub.innerHTML = `<span class="tag">${Types.of(g).label}</span> <span id="phDesc" style="margin-left:4px">${esc(Types.of(g).desc)}</span>`;
     h.appendChild(sub);
     // the gear type is a setting like any other: change it and the controls below follow
     const tc = UI.control(g, 'type'); UI.ctl.type = tc; tc.row.classList.add('ph-type'); h.appendChild(tc.row);
@@ -395,7 +452,7 @@ const UI = GW.UI = {
     const [label, kind, , min, max, step, unit, hint] = def;
     const row = make('div', 'prow'), pin = make('div', 'pin'), pr = make('div', 'pr');
     row.appendChild(pin); pin.appendChild(pr);
-    const lab = make('label', null, label); if(hint) lab.setAttribute('data-tip', label + '\n' + hint); pr.appendChild(lab);
+    const lab = make('label', null, label); lab.dataset.key = key; if(hint) lab.setAttribute('data-tip', label + '\n' + hint); pr.appendChild(lab);
     const apply = (v, drag) => UI.queue(g, key, v, drag);
     const ctl = { key, row, label: lab, sync(){}, visible(){ return UI.visibleIf(g, key); } };
 
@@ -410,7 +467,7 @@ const UI = GW.UI = {
       Object.keys(TYPES).forEach(t => { (groups[TYPES[t].group] = groups[TYPES[t].group] || []).push(t); });
       Object.keys(groups).forEach(gr => { const og = make('optgroup'); og.label = gr; groups[gr].forEach(t => { const o = make('option', null, TYPES[t].label); o.value = t; og.appendChild(o); }); s.appendChild(og); });
       s.onchange = () => { apply(s.value); UI.flush(); };
-      pr.appendChild(s); ctl.sync = () => { s.value = g.type; };
+      pr.appendChild(s); ctl.sync = () => { s.value = g.form || g.type; };
     } else if(kind === 'sel'){
       pr.classList.add('wide1');
       const nice = { linkKind: { mesh: 'Mesh teeth', 'same shaft': 'Same shaft' }, hand: { right: 'Right hand', left: 'Left hand' }, flange: { none: 'None', both: 'Both sides', front: 'Front only', back: 'Back only' }, bodyStyle: { solid: 'Solid disc', webbed: 'Webbed', spoked: 'Spoked' }, surface: GW.Tex ? GW.Tex.SURFACES : {}, tolerance: GW.Tol ? GW.Tol.LABELS : {} };
@@ -456,13 +513,14 @@ const UI = GW.UI = {
         if(document.activeElement !== n && n.value !== want){ n.value = want; }
         fill();
       };
+      if(key === 'rpm'){ const rv = make('button', 'mini revb', 'Reverse direction'); rv.type = 'button'; rv.onclick = () => GW.Driver.reverse(g); pr.appendChild(rv); }
     }
     return ctl;
   },
 
   visibleIf(g, k){
     switch(k){
-      case 'rimW': return g.type === 'internal' || g.type === 'splinehub' || (TYPES[g.type].keys.includes('bodyStyle') && g.bodyStyle !== 'solid');
+      case 'rimW': return g.type === 'internal' || g.type === 'splinehub' || (Types.of(g).keys.includes('bodyStyle') && g.bodyStyle !== 'solid');
       case 'webT': case 'webOff': return g.bodyStyle !== 'solid';
       case 'spokes': case 'spokeW': return g.bodyStyle === 'spoked';
       case 'holeD': case 'holePCD': return g.holeN > 0;
@@ -490,18 +548,19 @@ const UI = GW.UI = {
     // header
     const nm = document.querySelector('.ph input.txt'); if(nm && document.activeElement !== nm) nm.value = g.name;
     // notes where the geometry had to be trimmed to fit
-    const adj = $('adj'); if(adj){ const n = g.info && g.info.notes || []; adj.innerHTML = n.length ? `<div class="adjnote"><b>Adjusted to fit:</b> ${n.map(x => esc(GW.Units.text(x))).join(' · ')}</div>` : ''; }
+    const adj = $('adj'); if(adj){ const n = GW.Solve.own(g); adj.innerHTML = n.map((x, k) => `<div class="adjnote">${esc(GW.Units.text(x.text))}<div class="sol"><b>Solution:</b> ${GW.Units.text(x.fix)}</div><button class="mini go" data-own="${k}">Fix this</button></div>`).join(''); adj.querySelectorAll('[data-own]').forEach(el => { el.onclick = () => GW.Solve.applyOwn(g, n[+el.dataset.own]); }); }
     UI.syncConn(g);
   },
   updateSpeedReadout(g){
     const el = $('roSpeed'); if(!el) return;
     const w = g.rt.omega || 0;
-    el.textContent = g.type === 'rack' ? GW.Units.text(U.fmt(Math.abs(w), 2) + ' mm/s') : U.fmt(Math.abs(w * 30 / Math.PI), 2) + ' rpm' + (w < 0 ? ' (reverse)' : '');
+    el.textContent = g.type === 'rack' ? GW.Units.text(U.fmt(Math.abs(w), 2) + ' mm/s') : U.fmt(Math.abs(w * 30 / Math.PI), 2) + ' rpm ' + GW.Driver.sense(g);
     const P = G().get(g.parentId), who = $('roWho'); if(who && P) who.textContent = 'Driven by ' + P.name + '.';
   },
 
   /* ---- coalesced live editing ---- */
   queue(g, key, val, drag){
+    if(GW.Multi.has(g.id) && PARAMS[key] && !/^(name|type|px|py|pz|rx|ry|rz)$/.test(key)) GW.Multi.list().forEach(o => { if(o !== g && Types.of(o).keys.includes(key)){ UI._pending.set(o.id + ':' + key, { g: o, key, val }); if(drag) UI._touched.add(o.id); } });
     UI._pending.set(g.id + ':' + key, { g, key, val });
     if(drag) UI._touched.add(g.id);
     if(!UI._raf) UI._raf = requestAnimationFrame(() => UI.flush());
@@ -569,7 +628,7 @@ const UI = GW.UI = {
       host.appendChild(line);
       const bt = make('div', 'cbtns');
       const un = make('button', null, 'Un-mesh'); un.onclick = () => { G().unlink(g.id); UI._sv++; UI.toast(g.name + ' is free again.'); UI.mark({ list: 1, fb: 1, props: 1, helpers: 1 }); };
-      bt.appendChild(un); host.appendChild(bt);
+      bt.appendChild(un); const dv = make('button', 'go', 'Set as driver'); dv.onclick = () => GW.Driver.set(g); bt.appendChild(dv); host.appendChild(bt);
       const kinds = st ? st.kind : null;
       ['linkKind', 'meshAngle', 'meshOffset', 'shaftOffset', 'shaftAngle', 'shaftPhase'].forEach(k => {
         if(k === 'shaftAngle' && kinds !== 'bevel') return;
@@ -589,7 +648,7 @@ const UI = GW.UI = {
     else {
       if(!others.some(o => o.id === UI.partnerId)) UI.partnerId = (P && others.some(o => o.id === P.id) ? P.id : (others.find(o => GW.Compat.kindOf(o.type, g.type)) || others[0]).id);
       const r1 = make('div', 'pr wide1'); r1.appendChild(make('label', null, 'Partner'));
-      const s1 = make('select'); others.forEach(o => { const op = make('option', null, `${o.name} — ${TYPES[o.type].short}${o.type === 'rack' || o.type === 'worm' ? '' : ', ' + o.z + 't'}`); op.value = o.id; s1.appendChild(op); });
+      const s1 = make('select'); others.forEach(o => { const op = make('option', null, `${o.name} — ${Types.of(o).short}${o.type === 'rack' || o.type === 'worm' ? '' : ', ' + o.z + 't'}`); op.value = o.id; s1.appendChild(op); });
       s1.value = UI.partnerId; s1.onchange = () => { UI.partnerId = +s1.value; UI.mark({ fb: 1 }); c.sig = null; UI.syncConn(g); };
       r1.appendChild(s1); host.appendChild(r1);
       const r2 = make('div', 'pr wide1'); r2.appendChild(make('label', null, 'Connection'));
@@ -608,9 +667,9 @@ const UI = GW.UI = {
       host.appendChild(bt);
     }
     // partners that would work
-    const partners = GW.Compat.partnersOf(g.type);
+    const partners = GW.Compat.partnersFor(g);
     if(partners.length){
-      const t = make('div', 'hint', `A ${TYPES[g.type].label} gear can mesh with — tap to add one already set up to fit:`); t.style.marginTop = '8px'; host.appendChild(t);
+      const t = make('div', 'hint', `A ${Types.of(g).label} gear can mesh with — tap to add one already set up to fit:`); t.style.marginTop = '8px'; host.appendChild(t);
       const ch = make('div', 'chips');
       partners.forEach(t2 => { const b = make('button', 'chip', '+ ' + TYPES[t2].label); b.onclick = () => UI.addMatching(g, t2); ch.appendChild(b); });
       host.appendChild(ch);
@@ -628,21 +687,13 @@ const UI = GW.UI = {
     UI.mark({ list: 1, fb: 1, props: 1, helpers: 1 });
   },
   addMatching(g, type){
-    if(!GW.Compat.kindOf(g.type, type)) return;
-    const n = G().add(type, { name: TYPES[type].short + ' for ' + g.name });
+    if(!GW.Compat.kindOf(g.type, (GW.Types.FORMS[type] || {}).base || type)) return;
+    const n = G().add(type, Object.assign({ name: TYPES[type].short + ' for ' + g.name }, GW.Compat.mateOf(g) === 'geneva' ? { z: g.z, cdist: g.cdist } : {}));
     GW.meshAuto(n, g, 'mesh', 'B');
     UI._sv++;
     GW.Scene.fit();
     UI.selId = null; UI.select(n.id);
     UI.toast(`Added a ${TYPES[type].label.toLowerCase()} that fits ${g.name}.`);
-  },
-  /* one fix from the feedback strip: side 'B' changes this gear, 'A' the partner */
-  fixIssue(P, g, issue, side){
-    const opt = side === 'A' ? issue.optA : issue.optB;
-    if(!opt) return;
-    G().applyPlan(P, g, { A: opt.A || {}, B: opt.B || {} });
-    UI._sv++; g._st = null; P._st = null;
-    UI.mark({ list: 1, fb: 1, sync: 1, props: opt.B && opt.B.type || opt.A && opt.A.type ? 1 : 0, helpers: 1 });
   },
   fixAll(P, g, side, thenLink){
     const kind = thenLink || (g.linkKind === 'same shaft' ? 'same shaft' : 'mesh');
@@ -657,7 +708,7 @@ const UI = GW.UI = {
   renderFeedback(){
     const fb = $('feedback'), body = $('fbInner'), g = UI.sel();
     const C = GW.Compat;
-    let head, cols = '', cls = '';
+    let head, status = '', rel = '', reads = '', tol = '', actions = [], cls = '';
     const kindName = k => ({ ext: 'Parallel-shaft pair', ring: 'Ring and pinion', rack: 'Rack and pinion', bevel: 'Bevel pair', crown: 'Crown and pinion', worm: 'Worm drive', chain: 'Chain drive', belt: 'Belt drive', cyc: 'Cycloidal pair', ell: 'Elliptical pair', spline: 'Spline fit', shaft: 'Same shaft' }[k] || 'Pair');
     UI.kindName = kindName;
     const linkOpt = () => ({ kind: UI.linkChoice === 'same shaft' ? 'shaft' : 'mesh' });
@@ -665,7 +716,7 @@ const UI = GW.UI = {
 
     if(!g){
       head = { orb: '', title: 'No gear selected', sub: 'Click a gear to see how it behaves. Everything here updates live.' };
-      cols = `<div class="fb-col"><h3>Try this</h3><div class="hint">Load a sample on the left, click any gear, then drag a slider in the right sidebar. A red gear does not mesh with its partner, and this strip says why.</div></div><div class="fb-col"></div>`;
+      status = `<div class="an-steps"><span><i>1</i>Click a sample on the left</span><span><i>2</i>Click any gear in the picture</span><span><i>3</i>Drag a slider on the right</span><span><i>4</i>A red gear does not fit. This panel says why, with a Fix this button</span></div>`;
     } else {
       const parent = g.parentId ? G().get(g.parentId) : null;
       const kids = G().children(g.id);
@@ -678,43 +729,35 @@ const UI = GW.UI = {
 
       const errs = res ? res.issues.filter(i => i.level === 'err') : [];
       const warns = res ? res.issues.filter(i => i.level !== 'err') : [];
-      const btn = (i, idx) => {
-        const b = [];
-        if(i.optB) b.push(`<button class="mini go" data-fix="${idx}" data-side="B">${i.id === 'type' ? 'Change ' + esc(Cc.name) : 'Set ' + esc(Cc.name)}</button>`);
-        if(i.optA) b.push(`<button class="mini" data-fix="${idx}" data-side="A">${i.id === 'type' ? 'Change ' + esc(P.name) : 'Set ' + esc(P.name)}</button>`);
-        return b.join('');
-      };
-      const item = (i, level) => `<div class="need ${level === 'err' ? '' : 'warn'}"><div class="tx">${level === 'err' ? '' : '⚠ '}${i.text}</div><div class="nbtns">${level === 'err' ? btn(i, res.issues.indexOf(i)) : ''}</div></div>`;
-
+      const lk = parent || kids.length ? { kind: Cc && Cc.linkKind === 'same shaft' ? 'shaft' : 'mesh' } : linkOpt();
+      const item = (i, level) => GW.Solve.card(level, i.text, GW.Solve.of(P, Cc, lk, i).text, `data-fix="${res.issues.indexOf(i)}"`);
       let needHtml = '';
+      const group = (label, body) => `<div class="an-group"><span class="chiph">${label}</span><div class="cands">${body}</div></div>`;
       if(res){
         if(mode === 'parent' && badKid) needHtml += `<div class="hint" style="padding-bottom:6px"><b style="color:#fff">${esc(badKid.name)}</b> does not fit ${esc(g.name)}:</div>`;
         if(errs.length) needHtml += errs.map(i => item(i, 'err')).join('');
-        else needHtml += `<div class="okline">${ICON.check}<span>${mode === 'free' ? 'These two can mesh. Same tooth size, pressure angle and fit.' : (mode === 'parent' ? `All ${kids.length} meshed gear${kids.length > 1 ? 's' : ''} fit.` : 'These two mesh correctly.')}</span></div>`;
         needHtml += warns.map(i => item(i, 'warn')).join('');
       }
-      const notes = (g.info && g.info.notes) || [];
-      needHtml += notes.map(n => `<div class="need warn"><div class="tx">⚠ Adjusted to fit: ${esc(GW.Units.text(n))}</div></div>`).join('');
+      const own = GW.Solve.own(g);
+      needHtml += own.map((n, k) => GW.Solve.card('warn', esc(n.text), n.fix, `data-own="${k}"`)).join('');
 
-      // chips: the gears this one drives, and (for a free gear) gears it could mesh with
+      // who this gear is connected to
       let chips = '';
-      if(kids.length){
-        chips += '<div class="chiph">Drives</div><div class="cands">' + kids.slice(0, 12).map(k => { const s = UI.statusOf(k); return `<button class="cand ${s && s.ok ? 'ok' : ''}" data-goto="${k.id}"><i></i>${esc(k.name)}</button>`; }).join('') + '</div>';
-      }
+      const chip = (k, attr, ok, sel) => `<button class="cand ${ok ? 'ok' : ''} ${sel ? 'sel' : ''}" ${attr}="${k.id}"><i></i>${esc(k.name)}</button>`;
+      if(parent) chips += group(g.linkKind === 'same shaft' ? 'On the shaft of' : 'Driven by', chip(parent, 'data-goto', !errs.length));
+      if(kids.length) chips += group('Drives', kids.slice(0, 12).map(k => { const s = UI.statusOf(k); return chip(k, 'data-goto', s && s.ok); }).join(''));
       if(!parent){
         const others = G().list.filter(x => x.id !== g.id && !G().descendants(g.id).some(d => d.id === x.id) && !kids.includes(x));
-        if(others.length){
-          chips += `<div class="chiph">${kids.length ? 'Could also mesh with' : 'Check against'}</div><div class="cands">` + others.slice(0, 14).map(o => {
-            const r = C.check(o, g, linkOpt());
-            return `<button class="cand ${r.ok ? 'ok' : ''} ${mode === 'free' && P && o.id === P.id ? 'sel' : ''}" data-cand="${o.id}"><i></i>${esc(o.name)}</button>`;
-          }).join('') + '</div>';
-        }
+        if(others.length) chips += group(kids.length ? 'Could also mesh with' : 'Check against', others.slice(0, 14).map(o => chip(o, 'data-cand', C.check(o, g, linkOpt()).ok, mode === 'free' && P && o.id === P.id)).join(''));
       }
+      rel = chips;
+      status = needHtml;
 
       const infoRows = res ? res.info.map(r => ({ k: r[0], v: r[1] })) : [];
-      const reads = UI.ownReads(g).concat(infoRows.slice(0, 5)).map(r => `<div class="rd${r.v && GW.Units.text(r.v).length > 16 ? ' w2' : ''}" title="${esc(r.v || '')}"><span>${esc(r.k)}</span><b data-num="${r.num != null ? r.num : ''}" data-fmt="${r.fmt || ''}"${r.unit === 'mm' || r.unit === 'mm/s' ? ' data-len="' + r.unit + '"' : ''}>${r.num != null ? '' : esc(r.v)}${r.unit ? ' <small>' + (r.unit === 'mm' || r.unit === 'mm/s' ? '' : r.unit) + '</small>' + (r.unit === 'mm' || r.unit === 'mm/s' ? '<small class="alt"></small>' : '') : ''}</b></div>`).join('');
+      reads = UI.ownReads(g).concat(infoRows).map(r => ({ cat: UI.readCat(r.k), html: `<div class="rd" role="button" tabindex="0"><span>${esc(r.k)}</span><b data-num="${r.num != null ? r.num : ''}" data-fmt="${r.fmt || ''}"${r.unit === 'mm' || r.unit === 'mm/s' ? ' data-len="' + r.unit + '"' : ''}>${r.num != null ? '' : esc(r.v)}${r.unit ? ' <small>' + (r.unit === 'mm' || r.unit === 'mm/s' ? '' : r.unit) + '</small>' + (r.unit === 'mm' || r.unit === 'mm/s' ? '<small class="alt"></small>' : '') : ''}</b></div>` }));
 
-      const actions = [];
+      actions.push(`<button class="mini" data-act="reverse" data-tip="Reverse direction&#10;Turn the driver of this train the other way (R).">Reverse direction</button>`);
+      if(g.parentId) actions.push(`<button class="mini go" data-act="driver" data-tip="Set as driver&#10;Power goes in at this gear and the others follow (D).">Make ${esc(g.name)} the driver</button>`);
       if(mode === 'free' && P && res){
         if(res.ok) actions.push(`<button class="mini go" data-act="mesh">${UI.linkChoice === 'mesh' ? 'Mesh them' : 'Put on same shaft'}</button>`);
         else if(res.supported){
@@ -747,14 +790,49 @@ const UI = GW.UI = {
       } else {
         head = { orb: '', title: `${esc(g.name)} — free gear`, sub: G().list.length > 1 ? 'Pick a partner to check whether they fit.' : 'Add a second gear to check whether they mesh.' };
       }
-      cols = `<div class="fb-col"><h3>${mode === 'free' ? 'Fit check' : 'What it needs'}</h3>${chips}${needHtml || (P ? '' : '<div class="hint">Nothing to check yet.</div>')}${actions.length ? `<div class="fb-actions">${actions.join('')}</div>` : ''}</div>
-        <div class="fb-col"><h3>Readouts</h3><div class="reads">${reads}</div></div>`;
-      UI._fbCtx = { P, partner: P, res, g: Cc, sel: g };
+      tol = GW.Machining.table(GW.Machining.gear(g).slice(0, 6).concat(Cc && P && Cc.parentId === P.id ? GW.Machining.mesh(P, Cc).slice(0, 2) : []));
+      UI._fbCtx = { P, partner: P, res, g: Cc, sel: g, lk, own };
     }
+    fb.classList.toggle('idle', !g);
     fb.classList.toggle('ok', cls === 'ok'); fb.classList.toggle('bad', cls === 'bad');
-    body.innerHTML = GW.Units.text(`<div class="fb-body"><div class="fb-head"><span class="orb ${head.orb}"></span><span class="fb-title">${head.title}</span><span class="fb-sub">${esc(head.sub)}</span></div>${cols ? `<div class="fb-cols">${cols}</div>` : ''}</div>`);
+    if(GW.Multi.ids.size > 1){
+      const l = GW.Multi.list();
+      head = { orb: '', title: `${l.length} gears selected`, sub: 'A change in the right sidebar applies to every selected gear that has that setting.' }; cls = '';
+      rel = `<div class="an-group"><span class="chiph">Selected</span><div class="cands">${l.map(x => `<button class="cand ok" data-goto="${x.id}"><i></i>${esc(x.name)}</button>`).join('')}</div></div>`;
+      actions = ['<button class="mini go" data-act="mhide">Show / hide</button>', '<button class="mini" data-act="mdel">Delete all</button>', '<button class="mini" data-act="mclear">Clear selection</button>'];
+      status = tol = ''; reads = '';
+      UI._fbCtx = { g: l[0], sel: l[0], own: [] };
+    }
+    const mine = g ? new Set([G().rootOf(g), ...G().descendants(G().rootOf(g).id)].map(x => x.id)) : null;
+    const hits = GW.Clash.find().filter(c => !mine || c.ids.some(id => mine.has(id)));
+    if(hits.length){
+      const html = hits.slice(0, 8).map((c, k) => GW.Solve.card('err', c.text, GW.Clash.plan(c).text, `data-clash="${k}"`)).join('');
+      status = html + status;
+      head.sub = `${hits.length} overlap${hits.length > 1 ? 's' : ''} to fix`; head.orb = cls = 'bad';
+      UI._fbCtx = UI._fbCtx || { own: [] };
+    }
+    const cure = actions.filter(a => !/data-act="(reverse|driver|unmesh|mhide|mdel|mclear)"/.test(a));
+    actions = actions.filter(a => !cure.includes(a));
+    if(cure.length) status = `<div class="an-cure">${cure.join('')}</div>` + status;
+    rel = GW.Shift.html() + rel;
+    if(rel) UI._fbCtx = UI._fbCtx || { own: [] };
+    const col = (c, title, inner, extra) => inner ? `<div class="fb-col ${c}">${title ? `<h3>${title}${extra || ''}</h3>` : ''}${inner}</div>` : '';
+    const card = cat => reads ? reads.filter(r => r.cat === cat).map(r => r.html).join('') : '';
+    const read = (cat, title) => { const h = card(cat); return col('an-read c-' + cat, title, h && `<div class="reads">${h}</div>`); };
+    const cols = col('an-status', /class="need/.test(status) ? 'Needs attention' : '', status) + read('motion', 'Motion') + read('size', 'Size and spacing') + read('mesh', 'How well it runs')
+      + col('an-rel', 'Connections', rel) + col('an-tol', 'If machined, hold these', tol, '<span><button class="mini" data-act="alltol">All tolerances</button><button class="mini" data-act="alldraw">Dimension sheets</button></span>');
+    const scrolled = body.firstElementChild ? body.firstElementChild.scrollTop : 0;
+    body.innerHTML = GW.Units.text(`<div class="fb-body"><div class="fb-head"><span class="orb ${head.orb}"></span><div class="fb-names"><span class="fb-title">${head.title}</span><span class="fb-sub">${esc(head.sub)}</span></div>${actions.length ? `<div class="fb-actions">${actions.join('')}</div>` : ''}</div>${cols ? `<div class="fb-cols">${cols}</div>` : ''}</div>`);
+    if(UI._fbSel === UI.selId) body.firstElementChild.scrollTop = scrolled;      // a live update must not jump back to the top
+    UI._fbSel = UI.selId;
     body.querySelector('.fb-head').onclick = () => UI.toggleFeedback();
     UI.wireFeedback(body);
+    UI.tidyReads(body);
+    // new content eases in; a live update of the same content stays put
+    const heads = body.querySelector('.fb-head'), shape = [...body.querySelectorAll('.fb-col h3, .rd > span')].map(e => e.textContent).join('|'), title = head.title + head.sub;
+    if(UI._shape !== shape) UI.fadeIn(body.firstElementChild);
+    else if(UI._title !== title && heads) UI.fadeIn(heads);
+    UI._shape = shape; UI._title = title;
     // numbers glide to their new values
     body.querySelectorAll('[data-num]').forEach(el => {
       const v = +el.dataset.num; if(isNaN(v) || el.dataset.num === '') return;
@@ -771,24 +849,55 @@ const UI = GW.UI = {
     });
   },
 
+  readCat: k => /^(Speed|Travel|Travel per turn|Ratio|Torque gain|Axial thrust)$/.test(k) ? 'motion' : /^(Contact ratio|Tip clearance|Lead angle|Face contact|Fit|Note|Type)$/.test(k) ? 'mesh' : 'size',
+  /* each value: the number large, the metric figure and any explanation on their own line below */
+  tidyReads(body){
+    body.querySelectorAll('.an-read .rd').forEach(el => {
+      el.onkeydown = e => { if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); el.click(); } };
+      const b = el.querySelector('b'); if(b.dataset.num !== '') return;
+      const t = b.textContent.trim(), cut = t.match(/^(.+?)(?: — | {2,}|(?= \())\s*(.*)$/);
+      let main = cut ? cut[1] : t, rest = cut ? cut[2].trim() : '';
+      if(/^\(.*\)$/.test(rest) && rest.indexOf('(', 1) < 0 && !/\d (in|mm)(\/s)?\)$/.test(rest)) rest = rest.slice(1, -1);
+      if(main.length > 22 && !rest){ el.classList.add('words'); return; }
+      b.textContent = main;
+      if(rest){ const n = document.createElement('em'); n.textContent = rest; el.appendChild(n); }
+      if(el.querySelector('span').textContent === 'Contact ratio'){
+        const v = parseFloat(t.split('=').pop()), m = document.createElement('i');
+        m.className = 'gauge ' + (v < 1 ? 'bad' : v < 1.2 ? 'meh' : 'good'); m.style.setProperty('--v', Math.min(v / 2, 1)); el.appendChild(m);
+      }
+    });
+  },
+
   ownReads(g){
     const R = GW.Calc.radii(g), reads = [];
     const w = g.rt && g.rt.omega || 0;
     if(g.type === 'rack') reads.push({ k: 'Travel', num: Math.abs(w), unit: 'mm/s', fmt: 'd1' });
-    else reads.push({ k: 'Speed', num: Math.abs(w * 30 / Math.PI), unit: 'rpm' + (w < 0 ? ' ↺' : ' ↻'), fmt: 'd1' });
+    else reads.push({ k: 'Speed', num: Math.abs(w * 30 / Math.PI), unit: 'rpm' + (w < 0 ? ' ↻' : ' ↺'), fmt: 'd1' });
+    const root = G().rootOf(g);
+    if(g !== root && g.type !== 'rack' && root.type !== 'rack' && Math.abs(w) > 1e-9) reads.push({ k: 'Torque gain', num: Math.abs(root.rt.omega / w), unit: '× the driver', fmt: 'd2' });
     if(g.type !== 'rack' && isFinite(R.r)) reads.push({ k: 'Pitch Ø', num: 2 * R.r, unit: 'mm', fmt: 'd1' });
     return reads;
   },
 
   wireFeedback(body){
     const ctx = UI._fbCtx; if(!ctx) return;
+    body.querySelectorAll('[data-shift]').forEach(b => b.onclick = e => { e.stopPropagation(); GW.Shift.select(...b.dataset.shift.split(':').map(Number)); });
     body.querySelectorAll('[data-cand]').forEach(b => b.onclick = e => { e.stopPropagation(); UI.partnerId = +b.dataset.cand; if(UI._conn) UI._conn.sig = null; UI.mark({ fb: 1, sync: 1 }); });
     body.querySelectorAll('[data-goto]').forEach(b => b.onclick = e => { e.stopPropagation(); UI.select(+b.dataset.goto); });
-    body.querySelectorAll('[data-fix]').forEach(b => b.onclick = e => { e.stopPropagation(); UI.fixIssue(ctx.P, ctx.g, ctx.res.issues[+b.dataset.fix], b.dataset.side); });
+    body.querySelectorAll('[data-fix]').forEach(b => b.onclick = e => { e.stopPropagation(); GW.Solve.apply(ctx.P, ctx.g, ctx.lk, ctx.res.issues[+b.dataset.fix]); });
+    body.querySelectorAll('[data-clash]').forEach(b => b.onclick = e => { e.stopPropagation(); const g = UI.sel(), mine = g ? new Set([G().rootOf(g), ...G().descendants(G().rootOf(g).id)].map(x => x.id)) : null; GW.Clash.fix(GW.Clash.find().filter(c => !mine || c.ids.some(id => mine.has(id)))[+b.dataset.clash]); });
+    body.querySelectorAll('[data-own]').forEach(b => b.onclick = e => { e.stopPropagation(); GW.Solve.applyOwn(ctx.sel, ctx.own[+b.dataset.own]); });
     body.querySelectorAll('[data-act]').forEach(b => b.onclick = e => {
       e.stopPropagation();
       const { P, g } = ctx, partner = P, a = b.dataset.act, kind = UI.linkChoice;
-      if(a === 'mesh') UI.doLink(partner, g, kind, null);
+      if(a === 'reverse') GW.Driver.reverse(ctx.sel);
+      else if(a === 'driver') GW.Driver.set(ctx.sel);
+      else if(a === 'alltol') GW.Machining.open();
+      else if(a === 'alldraw') GW.Machining.drawings();
+      else if(a === 'mdel') GW.Multi.remove();
+      else if(a === 'mhide') GW.Multi.hide();
+      else if(a === 'mclear'){ GW.Multi.clear(); UI.mark({ list: 1, fb: 1, props: 1 }); }
+      else if(a === 'mesh') UI.doLink(partner, g, kind, null);
       else if(a === 'force') UI.doLink(partner, g, kind, null);
       else if(a === 'match') UI.matchOthers(UI.sel() || g);
       else if(a === 'explain') UI.explain(UI.sel() || g);
@@ -968,9 +1077,9 @@ const UI = GW.UI = {
       };
       html += optFor(P === g ? 'B' : 'A', `Option A · Change ${esc(other.name)} to match ${esc(g.name)}`, `${esc(g.name)} stays exactly as you set it.`, false);
       html += optFor(P === g ? 'A' : 'B', `Option B · Change ${esc(g.name)} to match ${esc(other.name)}`, `${esc(other.name)} stays as it is; ${esc(g.name)} is changed to what ${esc(other.name)} needs.`, true);
-      const fits = GW.Compat.partnersOf(P === g ? g.type : P.type);
+      const fits = GW.Compat.partnersFor(P);
       html += `<div class="opt"><h6>Option C · Take the link away</h6><p>Un-mesh ${esc(C.name)}. It keeps its shape and stays where it is, it just stops following ${esc(P.name)}.</p><button class="apply" data-un="${C.id}">Un-mesh ${esc(C.name)}</button></div>`;
-      html += `<div class="opt"><h6>Option D · Pick a different partner type</h6><p>A ${esc(GW.Types.TYPES[g.type].label.toLowerCase())} can mesh with: ${GW.Compat.partnersOf(g.type).map(t => esc(GW.Types.TYPES[t].label)).join(', ') || 'nothing else'}. Add one from the Connection section of the properties panel and it is set up to fit.</p></div>`;
+      html += `<div class="opt"><h6>Option D · Pick a different partner type</h6><p>A ${esc(GW.Types.of(g).label.toLowerCase())} can mesh with: ${GW.Compat.partnersOf(g.type).map(t => esc(GW.Types.TYPES[t].label)).join(', ') || 'nothing else'}. Add one from the Connection section of the properties panel and it is set up to fit.</p></div>`;
       html += '</div>';
       if(warns.length) html += `<h5><i>!</i> Also worth knowing</h5><ul class="warns">${warns.map(i => `<li>${GW.Units.text(i.text)}</li>`).join('')}</ul>`;
       html += '</section>';
@@ -989,8 +1098,23 @@ const UI = GW.UI = {
   },
 
   /* ================================================================== modals */
-  openModal(html){ $('modal').innerHTML = html; $('modalBg').classList.add('show'); },
-  closeModal(){ $('modalBg').classList.remove('show'); },
+  openModal(html){ const m = $('modal'); m.innerHTML = html; void m.offsetHeight; $('modalBg').classList.add('show'); if(!$('modalBg').dataset.up){ $('modalBg').dataset.up = 1; UI.riseIn($('modalBg')); } else UI.fadeIn(m); },
+  /* a window full of tables takes a moment to paint: paint it nearly invisible first, then fade, so the fade is never skipped */
+  riseIn(el){
+    if(!el || !el.animate) return;
+    const a = el.animate([{ opacity: 0.01 }, { opacity: 1 }], { duration: 300, easing: 'cubic-bezier(.3,.6,.3,1)', fill: 'backwards' });
+    a.pause();
+    requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => a.play())));
+  },
+  /* cards that re-arrange when the panel changes width fade into their new places */
+  watchColumns(){
+    const fb = $('feedback'); if(!fb || !window.ResizeObserver) return;
+    let n = 0;
+    new ResizeObserver(() => { const c = fb.querySelector('.fb-cols'); if(!c) return; const now = getComputedStyle(c).gridTemplateColumns.split(' ').length; if(n && now !== n) UI.fadeIn(c, 320); n = now; }).observe(fb);
+  },
+  /* ease in whatever was just put there (runs on the compositor, so it costs nothing per frame) */
+  fadeIn(el, ms){ if(el && el.animate) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms || 260, easing: 'cubic-bezier(.3,.6,.3,1)' }); },
+  closeModal(){ delete $('modalBg').dataset.up; $('modalBg').classList.remove('show'); },
   confirm(msg, label, fn){
     UI.openModal(`<div class="mhead"><h3>Are you sure?</h3></div><div class="mbody"><p style="font-size:14px;line-height:1.5">${esc(msg)}</p><div class="mfoot"><button id="cNo">Cancel</button><button class="danger" id="cYes">${esc(label)}</button></div></div>`);
     $('cNo').onclick = UI.closeModal; $('cYes').onclick = () => { UI.closeModal(); fn(); };
@@ -1060,7 +1184,7 @@ const UI = GW.UI = {
   /* ================================================================== export dialog */
   openExport(scope){
     const g = UI.sel();
-    const st = UI.exportState = Object.assign({ format: 'stl', scope: g ? 'assembly' : 'all', pose: 'world', split: false, drives: true, name: 'gear-maker' }, UI.exportState || {}, scope ? { scope } : {});
+    const st = UI.exportState = Object.assign({ format: 'stl', scope: g ? 'assembly' : 'all', pose: 'world', ref: null, table: false, split: false, drives: true, name: 'gear-maker' }, UI.exportState || {}, scope ? { scope } : {});
     if(!g && st.scope !== 'all') st.scope = 'all';
     const radio = (name, val, label, sub) => `<label class="opt"><input type="radio" name="${name}" value="${val}" ${st[name] === val ? 'checked' : ''}><span><b>${label}</b>${sub ? '<small>' + sub + '</small>' : ''}</span></label>`;
     UI.openModal(`<div class="mhead"><h3>Export 3D files</h3><button class="iconbtn" id="mClose" aria-label="Close">${ICON.x}</button></div>
@@ -1070,27 +1194,31 @@ const UI = GW.UI = {
         <h4>What to export</h4>
         <div class="opts col">${radio('scope', 'selected', 'Selected gear only', g ? esc(g.name) : 'select a gear first')}${radio('scope', 'assembly', 'Selected gear + everything it is connected to', g ? 'its whole assembly' : 'select a gear first')}${radio('scope', 'all', 'Everything on the table', G().list.length + ' gears')}</div>
         <h4>Layout</h4>
-        <div class="opts col">${radio('pose', 'world', 'As assembled', 'gears where they are in the 3D view (includes chains and belts)')}${radio('pose', 'flat', 'Flat on the print bed', 'each gear lying on its face, side by side')}</div>
+        <div class="opts col">${radio('pose', 'world', 'As assembled', 'gears where they are in the 3D view (includes chains and belts)')}${radio('pose', 'flat', 'Flat on the print bed', 'each gear lying on its face, side by side')}${radio('pose', 'rel', 'Relative to one gear', 'that gear at the origin, shaft along Z, every other part placed against it')}</div>
+        <div class="mrow xrefrow ${st.pose === 'rel' ? 'show' : ''}" id="xRefRow"><label for="xRef">Origin gear</label><select id="xRef">${GW.Measure.order().map(x => `<option value="${x.id}" ${x.id === st.ref ? 'selected' : ''}>${esc(x.name || x.type)}</option>`).join('')}</select></div>
+        <label class="chk"><input type="checkbox" id="xTable" ${st.table ? 'checked' : ''}> also save a positions table (positions.csv and positions.json, in assembly order)</label>
         <label class="chk"><input type="checkbox" id="xSplit" ${st.split ? 'checked' : ''}> one file per gear (downloads a .zip)</label>
         <div class="mrow"><label>File name</label><input type="text" id="xName" value="${esc(st.name)}"></div>
         <div class="mhint" id="xInfo"></div>
         <div class="mfoot"><button class="go" id="xGo">Download</button></div>
-        <div class="mhint">Millimeters, Z up. STEP files are faceted solids: flat areas are single faces, curved areas are small flat facets. Gears with hubs, webs or flanges export as a few overlapping solids to union in your CAD tool.</div>
+        <div class="mhint">Millimeters, Z up. STEP files keep real curved faces for straight-cut gears: bores and hubs are true cylinders, tooth flanks are smooth B-spline faces, so your CAD tool can select them as holes and edit them. Twisted shapes (helical, bevel, worm) stay as small flat facets. Gears with hubs, webs or flanges export as a few overlapping solids to union in your CAD tool.</div>
       </div>`);
     $('mClose').onclick = UI.closeModal;
     const update = () => {
       document.querySelectorAll('#modal input[type=radio]').forEach(r => { if(r.checked) st[r.name] = r.value; });
-      st.split = $('xSplit').checked; st.name = $('xName').value;
-      const solids = GW.Export.collect(st.scope, st.pose, UI.selId, st.pose === 'world');
+      st.split = $('xSplit').checked; st.name = $('xName').value; st.table = $('xTable').checked; st.ref = $('xRef').value || null;
+      $('xRefRow').classList.toggle('show', st.pose === 'rel');
+      const solids = GW.Export.collect(st.scope, st.pose, UI.selId, st.pose === 'world' || st.pose === 'rel', st.ref);
       const s = GW.Export.stats(solids);
       $('xInfo').textContent = solids.length ? `${solids.length} part${solids.length > 1 ? 's' : ''} · ${s.tris.toLocaleString()} triangles · ${s.size.map(v => GW.Units.fmtD(v)).join(' × ')} ${GW.Units.unit()} (${s.size.map(v => GW.Units.other(v).replace(/ (mm|in)$/, '')).join(' × ')} ${GW.Units.inch ? 'mm' : 'in'})` : 'Nothing to export.';
       $('xGo').disabled = !solids.length;
     };
     document.querySelectorAll('#modal input').forEach(i => i.oninput = update);
+    $('xRef').onchange = update;
     update();
     $('xGo').onclick = () => {
       update();
-      const files = GW.Export.files({ format: st.format, scope: st.scope, pose: st.pose, split: st.split, drives: st.drives, name: st.name }, UI.selId);
+      const files = GW.Export.files({ format: st.format, scope: st.scope, pose: st.pose, refId: st.ref, table: st.table, split: st.split, drives: st.drives, name: st.name }, UI.selId);
       if(!files.length) return;
       GW.Export.download(files, GW.Export.safe(st.name));
       UI.toast('Exported ' + files.map(f => f.name).slice(0, 3).join(', ') + (files.length > 3 ? '…' : ''));

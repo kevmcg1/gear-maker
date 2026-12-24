@@ -8,11 +8,11 @@ GW.Scene = {
   init(container){
     const S = GW.Scene;
     S.container = container;
-    /* light mode for slow machines: no antialiasing, one pixel per pixel, 30 frames a second, and it only draws when
+    /* light mode for slow machines: no antialiasing, one pixel per pixel, and it only draws when
        something changed. It is chosen from the hardware, and also switched on by itself if frames turn out slow. */
     const lite = S.lite = GW.Perf.lite;
-    S.renderer = new T.WebGLRenderer({ antialias: !lite, alpha: true, preserveDrawingBuffer: false, powerPreference: lite ? 'low-power' : 'high-performance' });
-    S.renderer.setPixelRatio(lite ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+    S.renderer = new T.WebGLRenderer({ antialias: !lite && (window.devicePixelRatio || 1) < 2.5, alpha: true, preserveDrawingBuffer: false, powerPreference: lite ? 'low-power' : 'high-performance' });
+    S.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 3));      // always the screen's own pixels, so nothing is soft
     S.renderer.setClearColor(0x0d0e10, 0);
     S.renderer.domElement.className = 'gl';
     container.appendChild(S.renderer.domElement);
@@ -34,7 +34,8 @@ GW.Scene = {
     S.grid = new T.GridHelper(1600, 160, 0x2a2e35, 0x1c1f24);
     S.grid.rotation.x = Math.PI / 2; S.grid.position.z = -0.05;
     S.grid.material.transparent = true; S.grid.material.depthWrite = false;
-    S.gridOn = true;
+    S.gridOn = false;                                   // off until asked for
+    S.grid.visible = false; S.grid.material.opacity = 0;
     S.scene.add(S.grid);
 
     S.root = new T.Group();           // gears
@@ -75,9 +76,15 @@ GW.Scene = {
   },
 
   /* the floor grid fades in and out instead of snapping */
+  sharpen(){
+    const S = GW.Scene, r = Math.min(window.devicePixelRatio || 1, 3);
+    if(S.renderer.getPixelRatio() !== r){ S.renderer.setPixelRatio(r); S.resize(); S._wake = 30; }
+  },
   setGrid(on){
     const S = GW.Scene, m = S.grid.material, from = m.opacity;
     S.gridOn = on; if(on) S.grid.visible = true;
+    const gb = document.getElementById('gridQuick'); if(gb) gb.setAttribute('aria-pressed', on);
+    if(S._gridA != null) m.opacity = S._gridA;
     GW.Anim.tween(380, (p, e) => { m.opacity = from + ((on ? 1 : 0) - from) * e; }, { ease: 'out', key: 'grid', done: () => { if(!S.gridOn) S.grid.visible = false; } });
     const b1 = document.getElementById('gridBtn'), b2 = document.getElementById('gridQuick');
     [b1, b2].forEach(b => { if(b){ b.setAttribute('aria-pressed', on); const em = b.querySelector('em'); if(em) em.textContent = on ? 'on' : 'off'; } });
@@ -88,6 +95,7 @@ GW.Scene = {
     const S = GW.Scene, { w, h } = S.size();
     S.renderer.setSize(w, h);
     S.updateCam();
+    S.renderer.render(S.scene, S.camera);          // resizing clears the canvas: redraw at once so the panel can slide without a flash
   },
 
   /* how much of the stage's bottom the feedback strip covers (eased, so opening / closing it slides the view) */
@@ -95,11 +103,11 @@ GW.Scene = {
   measure(){
     const S = GW.Scene, t = performance.now();
     if(S._m && t - S._mt < 120) return S._m;
-    const fb = document.getElementById('feedback'), vp = document.getElementById('vp'), vw = document.getElementById('views');
+    const vp = document.getElementById('vp'), vw = document.getElementById('views');
     S._mt = t;
     return (S._m = {
-      bottom: fb ? fb.offsetHeight + 22 : 0,
-      top: vp && vp.offsetParent ? vp.offsetTop + vp.offsetHeight + 8 : 0,
+      bottom: 0,                                   // the analysis panel sits below the view, not over it
+      top: Math.max(0, ...[vp, document.getElementById('legend')].map(e => e && e.offsetParent ? e.offsetTop + e.offsetHeight + 8 : 0)),
       right: vw && vw.offsetParent && window.innerWidth > 640 ? vw.offsetWidth + 20 : 0
     });
   },
@@ -131,7 +139,16 @@ GW.Scene = {
   },
 
   /* ---------- camera moves ---------- */
+  /* wheel and pinch set a goal; each frame glides toward it (same feel at any frame rate) */
+  zoom(factor){ const S = GW.Scene; S.zGoal = U.clamp((S.zGoal || S.orbit.dist) * factor, 8, 3000); },
+  glide(now){
+    const S = GW.Scene, o = S.orbit, dt = Math.min(now - (S._zt || now), 50); S._zt = now;
+    if(!S.zGoal) return;
+    o.dist *= Math.pow(S.zGoal / o.dist, 1 - Math.exp(-dt / 90));
+    if(Math.abs(Math.log(S.zGoal / o.dist)) < 0.001){ o.dist = S.zGoal; S.zGoal = 0; }
+  },
   flyTo(to, ms){
+    GW.Scene.zGoal = 0;
     const o = GW.Scene.orbit, from = { theta: o.theta, phi: o.phi, dist: o.dist, tx: o.target.x, ty: o.target.y, tz: o.target.z };
     const dt = to.theta != null ? U.wrapPi(to.theta - o.theta) : 0;      // turn the short way round
     GW.Anim.tween(ms || 700, (p, e) => {
@@ -179,7 +196,7 @@ GW.Scene = {
   fit(instant, list, ang){
     const S = GW.Scene, f = S.fitPlan(list, ang);
     S.auto = { list, ang };                                     // keep the frame snug until the camera is moved by hand
-    if(instant){ S.orbit.target.copy(f.target); S.orbit.dist = f.dist; return; }
+    if(instant){ S.zGoal = 0; S.orbit.target.copy(f.target); S.orbit.dist = f.dist; return; }
     S.flyTo(Object.assign({ target: f.target, dist: f.dist }, ang || {}), 750);
   },
   /* the strip along the bottom changes height as its content changes: the frame follows so nothing hides behind it */
@@ -209,8 +226,10 @@ GW.Scene = {
       stopFly();
       el.setPointerCapture(e.pointerId);
       ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if(ptrs.size === 1){ moved = 0; downAt = { x: e.clientX, y: e.clientY }; panning = e.button === 2 || e.button === 1 || e.shiftKey; el.classList.add('grab'); }
+      if(ptrs.size === 1){ moved = 0; downAt = { x: e.clientX, y: e.clientY }; panning = e.button === 2 || e.button === 1 || e.shiftKey; el.classList.add('grab'); S._multi = e.shiftKey && e.button === 0;
+        if(e.button === 0 && !e.shiftKey) GW.Drag.arm(e.clientX, e.clientY); }
       if(ptrs.size === 2){
+        GW.Drag.end();                                   // a second finger: zoom and pan instead
         const [a, b] = [...ptrs.values()];
         lastPinch = Math.hypot(a.x - b.x, a.y - b.y);
         lastMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
@@ -222,19 +241,24 @@ GW.Scene = {
       const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
       ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
       moved += Math.abs(dx) + Math.abs(dy);
+      if(ptrs.size === 1 && GW.Drag.armed){              // a gear is under the finger: move it, not the view
+        if(!GW.Drag.active){ if(Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < (e.pointerType === 'touch' ? 9 : 5)) return; if(!GW.Drag.start()) GW.Drag.armed = null; }
+        if(GW.Drag.active){ moved = 99; GW.Drag.move(e.clientX, e.clientY); return; }
+      }
       if(moved > 5) S.auto = null;                       // moved by hand: stop re-framing
       if(ptrs.size === 1){
         if(panning) pan(dx, dy); else { o.theta -= dx * 0.006; o.phi -= dy * 0.006; }
       } else if(ptrs.size === 2){
         const [a, b] = [...ptrs.values()];
         const pinch = Math.hypot(a.x - b.x, a.y - b.y), mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-        if(lastPinch > 0) o.dist *= lastPinch / Math.max(pinch, 1);
+        if(lastPinch > 0) S.zoom(lastPinch / Math.max(pinch, 1));
         if(lastMid) pan(mid.x - lastMid.x, mid.y - lastMid.y);
         lastPinch = pinch; lastMid = mid; moved += 20;
       }
     });
     const up = e => {
-      if(ptrs.size === 1 && moved < 6 && downAt && e.type === 'pointerup') S.pick(e.clientX, e.clientY);
+      if(ptrs.size === 1 && moved < 6 && downAt && e.type === 'pointerup' && e.button === 0) S.pick(e.clientX, e.clientY, S._multi);
+      GW.Drag.end();
       ptrs.delete(e.pointerId);
       if(ptrs.size < 2){ lastPinch = 0; lastMid = null; }
       if(!ptrs.size) el.classList.remove('grab');
@@ -245,7 +269,8 @@ GW.Scene = {
     el.addEventListener('wheel', e => {
       S.auto = null;
       e.preventDefault(); stopFly();
-      o.dist *= Math.exp(Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 120) * 0.0011);
+      const d = e.deltaY * (e.deltaMode === 1 ? 33 : 1);
+      S.zoom(Math.exp(Math.sign(d) * Math.min(Math.abs(d), 120) * 0.0011));
     }, { passive: false });
   },
 
@@ -256,7 +281,7 @@ GW.Scene = {
     const hits = ray.intersectObjects(S.root.children.filter(m => m.visible), false);
     return hits.length ? hits[0].object.userData.id : null;
   },
-  pick(x, y){ const id = GW.Scene.hit(x, y); if(GW.UI) GW.UI.select(id); },
+  pick(x, y, multi){ const id = GW.Scene.hit(x, y); if(!GW.UI) return; if(multi) GW.Multi.toggle(id); else { GW.Multi.clear(); GW.UI.select(id); GW.UI.mark({ list: 1, fb: 1 }); } },
   _hoverT: 0,
   hover(x, y){
     const S = GW.Scene, now = performance.now();
@@ -267,13 +292,22 @@ GW.Scene = {
     const S = GW.Scene;
     if(S.hoverId === id) return;
     S.hoverId = id;
-    S.renderer.domElement.style.cursor = id != null ? 'pointer' : '';
+    S.renderer.domElement.style.cursor = id != null ? 'move' : '';
   },
 
   /* pitch circle + shaft axis of the selected gear */
   updateHelpers(sel){
     const S = GW.Scene, h = S.helpers;
-    while(h.children.length){ const c = h.children.pop(); c.traverse(o => { if(o.geometry) o.geometry.dispose(); if(o.material) o.material.dispose(); }); }
+    const key = sel && S.showHelpers && sel.mesh.visible ? sel.id : null, fresh = key !== S._helperKey; S._helperKey = key;
+    const drop = c => { h.remove(c); c.traverse(o => { if(o.geometry) o.geometry.dispose(); if(o.material) o.material.dispose(); }); };
+    const mats = c => { const a = []; c.traverse(o => { if(o.material) a.push(o.material); }); return a; };
+    h.children.slice().forEach(c => {
+      if(c.userData.dying) return;
+      if(!fresh){ drop(c); return; }                          // same gear, new size: swap in place
+      c.userData.dying = true;                                // another gear, or none: fade the old lines out
+      const from = mats(c).map(m => m.opacity);
+      GW.Anim.tween(300, p => mats(c).forEach((m, i) => { m.opacity = from[i] * (1 - p); }), { done: () => drop(c) });
+    });
     S._helperGroup = null;
     if(!sel || !S.showHelpers || !sel.mesh.visible) return;
     const r = GW.Calc.pitchR(sel), info = sel.info || {};
@@ -295,6 +329,7 @@ GW.Scene = {
     grp.quaternion.copy(sel.rt.quat);
     h.add(grp);
     S._helperGroup = grp;
+    if(fresh){ mats(grp).forEach(m => { m.opacity = 0; }); GW.Anim.tween(300, p => { if(!grp.userData.dying) mats(grp).forEach(m => { m.opacity = 0.85 * p; }); }); }
   },
 
   /* ---------- frame budget ---------- */
@@ -312,20 +347,23 @@ GW.Scene = {
   render(now){
     const S = GW.Scene, G = GW.Gears;
     const spinning = G.spin && G.list.length > 0 && G.speed > 0;
-    // slow machines: 30 frames a second at most
-    if(S.lite && now != null && S._lastDraw != null && now - S._lastDraw < 30) return;
+    S.glide(now != null ? now : performance.now());
     S.updateCam();
     if(!S.changed(spinning)) return;                                      // nothing moved: leave the last picture on screen
     if(S._wake > 0) S._wake--;
     const t0 = performance.now();
+    const gm = S.grid.material, edge = U.clamp((Math.abs(Math.cos(S.orbit.phi)) - 0.08) / 0.22, 0, 1);
+    S._gridA = gm.opacity; gm.opacity *= edge;
     S.renderer.render(S.scene, S.camera);
-    if(GW.Labels && S._moved) GW.Labels.update();
+    gm.opacity = S._gridA;
+    if(GW.Labels && (S._moved || spinning)) GW.Labels.update();
+    if(GW.Measure && GW.Measure.on && (S._moved || spinning)) GW.Measure.draw();
     const dt = performance.now() - t0, gap = now != null && S._lastDraw != null ? now - S._lastDraw : 0;
     S._lastDraw = now != null ? now : t0;
     // frames that keep taking too long: switch the light mode on for good
     if(!S.lite && spinning && gap > 0){
       S._slow = (S._slow || 0) * 0.9 + (gap > 40 ? 1 : 0);
-      if(S._slow > 6){ S.lite = true; S.renderer.setPixelRatio(1); S.resize(); GW.Perf.lite = true; try { localStorage.setItem('gm.lite', '1'); } catch(e){} }
+      if(S._slow > 6){ S.lite = true; GW.Perf.lite = true; try { localStorage.setItem('gm.lite', '1'); } catch(e){} }
     }
   }
 };

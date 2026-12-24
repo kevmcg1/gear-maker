@@ -210,25 +210,65 @@ const B = GW.Build = {
   b_bevel(g){ return B.bevelBase(g, 0); },
   b_spiralbevel(g){ return B.bevelBase(g, g.spiral); },
 
+  /* A bevel gear is one tooth ring drawn on the back cone and shrunk toward the cone apex. Both ends are cones
+     square to the pitch cone (as machined), and the body closes with flat faces inside the tooth roots. */
   bevelBase(g, spiral){
     const pr = Prof.involute(B.toothArgs(g));
-    const T = g.thick, r = pr.info.r, tanD = Math.tan(U.rad(g.cone));
-    const kmin = 0.12;
-    const kOf = s => Math.max(1 - s * tanD / r, kmin);
-    // the bore has to fit inside the SMALL end of the cone; it must not change the taper itself
-    g = B.fit(g, pr.info.rf * kOf(T), T, B._notes, { wall: 3 });
+    const r = pr.info.r, rf = pr.info.rf, d = U.rad(g.cone), sd = Math.sin(d), cd = Math.cos(d);
+    const H = r * cd / sd;                              // big end (pitch circle) to apex, along the axis
+    const T = Math.min(g.thick, H * 0.55);
+    const rin = Math.max(rf - 0.35 * g.m, r * 0.3);     // where the toothed ring meets the flat faces
+    const kT = 1 - T / H, rho = rr => r + (rr - r) * cd;
+    g = B.fit(g, rho(rin) * kT, T, B._notes, { wall: 2 }); B._fit = g;
     const ks = Math.tan(U.rad(spiral)) / r;
-    const xf = (px, py, s) => {
-      const k = kOf(s);
-      let x = px * k, y = py * k;
-      if(ks !== 0){ const a = ks * s, c = Math.cos(a), sn = Math.sin(a); const nx = x * c - y * sn, ny = x * sn + y * c; x = nx; y = ny; }
-      return [x, y];
+    const at = (x, y, s) => {                           // a profile point at axial station s
+      const rr = Math.hypot(x, y), th = Math.atan2(y, x) + ks * s, k = 1 - s / H, q = rho(rr) * k;
+      return [q * Math.cos(th), q * Math.sin(th), s + k * (rr - r) * sd];
     };
-    const steps = Math.max(B.twistSteps(ks * T), 6);
-    const parts = B.wheel(g, { pts: pr.pts, minR: pr.info.rf * kOf(T), z0: 0, z1: T, xf, steps, styled: false });
-    const info = B.wheelInfo(g, pr.info, 0, T);
-    info.apexH = r / tanD;            // distance along the axis from the big end to the cone apex
-    info.coneDist = r / Math.sin(U.rad(g.cone));
+    const outline = pr.pts, n = outline.length;
+    const inner = outline.map(p => { const th = Math.atan2(p.y, p.x); return { x: rin * Math.cos(th), y: rin * Math.sin(th) }; });
+    const steps = Math.max(B.twistSteps(ks * T), 10);
+    const P = [], tri = (A, B2, C) => P.push(A, B2, C), quad = (A, B2, C, D) => { tri(A, B2, C); tri(A, C, D); };
+    let prev = outline.map(p => at(p.x, p.y, 0));
+    const first = prev;
+    for(let j = 1; j <= steps; j++){
+      const cur = outline.map(p => at(p.x, p.y, T * j / steps));
+      for(let i = 0; i < n; i++){ const k = (i + 1) % n; quad(prev[i], prev[k], cur[k], cur[i]); }
+      prev = cur;
+    }
+    const I0 = inner.map(p => at(p.x, p.y, 0)), I1 = inner.map(p => at(p.x, p.y, T));
+    for(let i = 0; i < n; i++){
+      const k = (i + 1) % n;
+      quad(I0[i], I0[k], first[k], first[i]);           // back cone
+      quad(I1[i], prev[i], prev[k], I1[k]);             // front cone
+    }
+    const zb = I0[0][2], zf = I1[0][2], bore = B.borePts(g);
+    const L = B.lighten(g, B.boreExtent(g), rho(rin) * kT);
+    const holes = (bore ? [bore] : []).concat(L.holes);
+    const xy = v => ({ x: v[0], y: v[1] });
+    B.capTris(I0.map(xy), holes, zb, false, tri);
+    B.capTris(I1.map(xy), holes, zf, true, tri);
+    holes.forEach(h => {
+      let area = 0; for(let i = 0; i < h.length; i++){ const q = h[(i + 1) % h.length]; area += h[i].x * q.y - q.x * h[i].y; }
+      for(let i = 0; i < h.length; i++){
+        const p = h[i], q = h[(i + 1) % h.length];
+        const A = [p.x, p.y, zb], B2 = [q.x, q.y, zb], C = [q.x, q.y, zf], D = [p.x, p.y, zf];
+        if(area > 0) quad(A, D, C, B2); else quad(A, B2, C, D);
+      }
+    });
+    const arr = new Float32Array(P.length * 3);
+    P.forEach((v, i) => { arr[i * 3] = v[0]; arr[i * 3 + 1] = v[1]; arr[i * 3 + 2] = v[2]; });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+    const parts = [geo];
+    const hubR = Math.min(B.hubRadius(g), rho(rin) * kT), hub = (za, zc) => Geo.extrude(Prof.circle(hubR, B.q(Q.bore)), bore ? [bore] : [], zc - za, { z0: za });
+    if(g.hubUp > 0) parts.push(hub(zf - 0.05, zf + g.hubUp));
+    if(g.hubDown > 0) parts.push(hub(zb - g.hubDown, zb + 0.05));
+
+    const info = B.wheelInfo(g, pr.info, zb, T + kT * (pr.info.ra - r) * sd);
+    info.outerR = rho(pr.info.ra); info.rootR = rho(rf);
+    info.apexH = H;                                     // distance along the axis from the big end to the cone apex
+    info.coneDist = r / sd;
     info.bevel = true;
     return { geo: parts, info };
   },
@@ -242,9 +282,11 @@ const B = GW.Build = {
       let x = px * c - py * s, y = px * s + py * c;
       if(Rt > 0){
         const rr = Math.hypot(px, py);
-        const cut = Rt - Math.sqrt(Math.max(Rt * Rt - z * z, 0));            // how far the throat has fallen away
-        const lim = Math.max(ra - cut, rf + 0.15 * (ra - rf));
-        if(rr > lim){ const sc = lim / rr; x *= sc; y *= sc; }
+        if(rr > rf - 1e-6){
+          const zc = Math.min(Math.abs(z), 0.92 * Rt);
+          const lift = Rt - Math.sqrt(Rt * Rt - zc * zc);                    // how far the throat has risen
+          const sc = Math.min(rr + lift, ra + 0.7 * g.m) / rr; x *= sc; y *= sc;
+        }
       }
       return [x, y];
     };
@@ -435,36 +477,42 @@ const B = GW.Build = {
     const half = Math.max(px / 4 - g.backlash / 4, 0.04 * px);
     const tipHalf = Math.max(half - g.ha * m * Math.tan(a0), 0.04 * px);
     const rootHalf = Math.min(half + g.hf * m * Math.tan(a0), px * 0.48);
-    const K = Math.max(8, Math.ceil(L / px * B.q(Q.wormK)));
-    const M = B.q(Q.wormM);
-    const R = (zz, phi) => {
-      let u = zz - s * lead * phi / (2 * Math.PI);
-      u = U.mod(u + px / 2, px) - px / 2;
-      const au = Math.abs(u);
+    const R0 = (zz, phi) => {
+      const au = Math.abs(U.mod(zz - s * lead * phi / (2 * Math.PI) + px / 2, px) - px / 2);
       if(au <= tipHalf) return ra;
       if(au >= rootHalf) return rf;
       return ra - (au - tipHalf) / (rootHalf - tipHalf) * (ra - rf);
     };
+    const M = B.q(Q.wormM) * (B.draft ? 1 : 1.5) | 0;
+    const ch = Math.min(g.ha * m * 0.9, L * 0.12);                      // thread run-out chamfer at both ends
+    const rAt = (zz, phi) => Math.max(rf, Math.min(R0(zz, phi), ra - Math.max(0, ch - (L / 2 - Math.abs(zz)))));
+    // one pitch of the profile as breakpoints (root, flank, crest, flank); each column of vertices slides along the lead
+    const fl = B.draft ? 2 : 5, us = [];
+    us.push(-px / 2);
+    for(let i = 0; i <= fl; i++) us.push(-rootHalf + (rootHalf - tipHalf) * i / fl);
+    for(let i = 0; i <= fl; i++) us.push(tipHalf + (rootHalf - tipHalf) * i / fl);
+    const n0 = Math.floor((-L / 2 - lead) / px) - 1, n1 = Math.ceil((L / 2 + lead) / px) + 1;
+    const grid = [];
+    for(let j = 0; j <= M; j++){
+      const phi = 2 * Math.PI * j / M, col = [];
+      for(let n = n0; n <= n1; n++) for(const u of us){
+        const zz = U.clamp(n * px + u + s * lead * phi / (2 * Math.PI), -L / 2, L / 2), r = rAt(zz, phi);
+        col.push([r * Math.cos(phi), r * Math.sin(phi), zz]);
+      }
+      grid.push(col);
+    }
     const P = [];
     const tri = (a, b, c) => P.push(a, b, c);
     const quad = (a, b, c, d) => { tri(a, b, c); tri(a, c, d); };
-    const grid = [];
-    for(let i = 0; i <= K; i++){
-      const zz = -L / 2 + L * i / K, row = [];
-      for(let j = 0; j < M; j++){
-        const phi = 2 * Math.PI * j / M, r = R(zz, phi);
-        row.push([r * Math.cos(phi), r * Math.sin(phi), zz]);
-      }
-      grid.push(row);
+    for(let j = 0; j < M; j++) for(let i = 0; i < grid[j].length - 1; i++){
+      const a = grid[j][i], b = grid[j + 1][i], c = grid[j + 1][i + 1], d = grid[j][i + 1];
+      if(Math.abs(a[2] - d[2]) < 1e-9 && Math.abs(b[2] - c[2]) < 1e-9) continue;   // clamped away past the end faces
+      quad(a, b, c, d);
     }
-    for(let i = 0; i < K; i++) for(let j = 0; j < M; j++){
-      const j1 = (j + 1) % M;
-      quad(grid[i][j], grid[i][j1], grid[i + 1][j1], grid[i + 1][j]);
-    }
+    const endRing = z => { const out = []; for(let j = 0; j < M; j++){ const phi = 2 * Math.PI * j / M, r = rAt(z, phi); out.push({ x: r * Math.cos(phi), y: r * Math.sin(phi) }); } return out; };
     const bore = B.borePts(g);
-    const ringOf = row => row.map(v => ({ x: v[0], y: v[1] }));
-    B.capTris(ringOf(grid[K]), bore ? [bore] : [], L / 2, true, tri);
-    B.capTris(ringOf(grid[0]), bore ? [bore] : [], -L / 2, false, tri);
+    B.capTris(endRing(L / 2), bore ? [bore] : [], L / 2, true, tri);
+    B.capTris(endRing(-L / 2), bore ? [bore] : [], -L / 2, false, tri);
     if(bore) for(let i = 0; i < bore.length; i++){
       const p = bore[i], q = bore[(i + 1) % bore.length];
       quad([p.x, p.y, -L / 2], [p.x, p.y, L / 2], [q.x, q.y, L / 2], [q.x, q.y, -L / 2]);

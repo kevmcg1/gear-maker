@@ -102,7 +102,7 @@ GW.Presets = [
   { id: 'worm', group: 'Crossing shafts', name: 'Worm drive', note: 'One turn of the worm advances the wheel by one tooth (per start).', why: "A worm is a gear shaped like a screw. Every full turn of the worm pushes the wheel forward by just one tooth, so the wheel turns very slowly but with great force. Try turning the wheel by hand and it will not move the worm: that self-locking is why worm drives are used in guitar tuners and lifts.",
     build(x, y){
       const w = add('worm', { name: 'Worm', m: 2, starts: 2, wormDia: 20, thick: 44, px: x, py: y, bore: 6, finish: 'steel' });
-      const h = add('wormwheel', { name: 'Worm wheel', z: 30, thick: 12, throatR: 12, bore: 10, hubDia: 20, hubUp: 4, finish: 'bronze' });
+      const h = add('wormwheel', { name: 'Worm wheel', z: 30, thick: 12, throatR: 8, bore: 10, hubDia: 20, hubUp: 4, finish: 'bronze' });
       meshAuto(h, w);
       return [w, h];
     } },
@@ -149,7 +149,7 @@ GW.Presets = [
 GW.Presets.push({ id: 'showcase', group: 'Everything', name: 'One of every kind of pair', note: 'A showroom: every gear type, meshed, laid out on a grid.', why: "This is a showroom with one working example of every kind of gear, each pair already meshed and spinning. It is big, so give it a moment to build. Click any gear to see its settings, or point at a pair to see what it needs from its partner in the strip along the bottom.",
   build(){ const before = G().list.length; GW.Presets.showcase(); return G().list.slice(before); } });
 GW.Presets.showcase = function(){
-  const items = GW.Presets.filter(p => p.id !== 'showcase');
+  const items = GW.Presets.filter(p => p.id !== 'showcase' && !(GW.Presets.EXTRA && GW.Presets.EXTRA.has(p.id)));
   const cols = 4, gapX = 190, gapY = 170;
   items.forEach((p, i) => {
     const gx = (i % cols) * gapX - (cols - 1) * gapX / 2, gy = -Math.floor(i / cols) * gapY + gapY;

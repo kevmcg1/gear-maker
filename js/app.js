@@ -12,6 +12,12 @@ let legendGone = false;
 $('stage').addEventListener('pointerdown', () => { if(!legendGone){ legendGone = true; setTimeout(() => $('legend').classList.add('gone'), 2500); } }, { once: true });
 
 GW.Labels.init($('stage'));
+GW.Display.init();
+GW.Machining.init();
+GW.Drop.init();
+GW.Measure.init($('stage'));
+window.addEventListener('resize', () => GW.Scene.sharpen());
+document.getElementById('revBtn').onclick = () => GW.Driver.reverse(GW.UI.sel());
 GW.UI.startPair(true);
 GW.Scene.fit(true);
 GW.History.reset();
@@ -29,7 +35,7 @@ let last = performance.now(), seen = -1, readT = 0;
   const dt = Math.min((now - last) / 1000, 0.05); last = now;
   GW.Anim.update(now);
   GW.Layout.update(dt);
-  if(GW.Gears.version !== seen){ seen = GW.Gears.version; GW.Drives.sync(); GW.UI.mark({ fb: 1, sync: 1 }); }
+  if(GW.Gears.version !== seen){ seen = GW.Gears.version; GW.Drives.sync(); if(!GW.Drag.active) GW.UI.mark({ fb: 1, sync: 1 }); }   // the panels catch up when a drag ends
   GW.Drives.update();
   GW.UI.tick();
   const sel = GW.UI.sel(), hg = GW.Scene._helperGroup;
@@ -61,4 +67,15 @@ let last = performance.now(), seen = -1, readT = 0;
 })();
 
 window.GW = GW;
+})();
+/* the mouse hints always sit under the toolbar, however many rows it wraps to */
+(function(){
+  const vp = document.getElementById('vp'), lg = document.getElementById('legend');
+  if(!vp || !lg || !window.ResizeObserver) return;
+  new ResizeObserver(() => { lg.style.top = vp.offsetTop + vp.offsetHeight + 8 + 'px'; if(window.GW && GW.Scene){ GW.Scene._m = null; GW.Scene._wake = 30; } }).observe(vp);
+})();
+/* a short view needs its room for the gears, not for the hints */
+(function(){
+  const st = document.getElementById('stage'), lg = document.getElementById('legend');
+  if(st && lg && window.ResizeObserver) new ResizeObserver(() => { lg.classList.toggle('short', st.clientHeight < 430 || st.clientWidth < 520); if(window.GW && GW.Scene) GW.Scene._m = null; }).observe(st);
 })();

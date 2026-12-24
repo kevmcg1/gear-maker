@@ -57,6 +57,7 @@ const Gears = GW.Gears = {
     g.mesh.geometry = r.geo;
     g.info = r.info;
     if(GW.Tex && g.surface && g.surface !== 'smooth') GW.Tex.apply(g, r.geo);
+    if(GW.Display && GW.Display.mode !== 'shaded') GW.Display.apply(g);
     Gears.dirty = true;
   },
 
@@ -67,6 +68,7 @@ const Gears = GW.Gears = {
     m.transparent = g.opacity < 0.999; m.opacity = g.opacity;
     m.wireframe = !!g.wire; m.depthWrite = !m.transparent;
     if(GW.Tex) GW.Tex.apply(g);
+    if(GW.Display) GW.Display.apply(g);
     g.mesh.visible = g.visible !== false;
     m.needsUpdate = true;
   },
@@ -80,14 +82,14 @@ const Gears = GW.Gears = {
       val = +val;
       if(!isFinite(val)) return notes;
       if(def[1] === 'int') val = Math.round(val);
-      if(def[3] != null && key !== 'rpm' && !/^p[xyz]$/.test(key)){ const rg = Types.range(g.type, key); val = U.clamp(val, rg[0], rg[1]); }
+      if(def[3] != null && key !== 'rpm' && !/^p[xyz]$/.test(key)){ const rg = Types.range(g.form || g.type, key); val = U.clamp(val, rg[0], rg[1]); }
     }
     if(key === 'type'){
-      if(val === g.type) return notes;
-      const next = Types.convert(g, val);
+      if(val === (g.form || g.type)) return notes;
+      const next = Types.convert(g, val), before = { name: g.name };
       const keep = { id: g.id, rt: g.rt, mesh: g.mesh, info: g.info };
       Object.assign(g, next, keep);
-      if(g.name.endsWith(' ' + g.id) && Object.values(Types.TYPES).some(t => g.name === t.short + ' ' + g.id)) g.name = Types.TYPES[val].short + ' ' + g.id;
+      if(g.name.endsWith(' ' + g.id) && Object.values(Types.TYPES).some(t => before.name === t.short + ' ' + g.id)) g.name = Types.TYPES[val].short + ' ' + g.id;
       Gears.validateLinks(g, notes);
       Gears.rebuild(g); Gears.restyle(g);
       Gears.emit('edit', g);
@@ -320,6 +322,7 @@ const Gears = GW.Gears = {
 };
 
 /* ============================ layout ============================ */
+const qa = new T.Quaternion();
 const Layout = GW.Layout = {
   solveAll(){
     const order = [];
@@ -342,7 +345,7 @@ const Layout = GW.Layout = {
     order.forEach(g => {
       const P = g.parentId ? Gears.get(g.parentId) : null;
       if(!P) g.rt.omega = g.rpm * (g.type === 'rack' ? 1 : Math.PI / 30);
-      else g.rt.omega = g.rt.link.mode === 'ratio' ? g.rt.link.kappa * P.rt.omega : P.rt.omega;
+      else g.rt.omega = Layout.rate(g.rt.link) * P.rt.omega;
     });
     // a rack has a finite length: whatever drives it goes back and forth instead of round and round
     order.forEach(g => {
@@ -351,10 +354,27 @@ const Layout = GW.Layout = {
       if(!o){ g.rt.osc = null; return; }
       g.rt.osc = prev ? Object.assign(prev, o) : Object.assign(o, { ph: 0, q0: g.rt.q });
     });
+    order.forEach(g => {
+      const l = g.rt.link;
+      if(!g.parentId || !l || l.kind !== 'rack' || !l.slide) return;
+      const chain = []; let c = g;
+      while(c.parentId){ chain.unshift(c); c = Gears.get(c.parentId); }
+      let q = c.rt.osc ? c.rt.osc.q0 : c.rt.q || 0;
+      chain.forEach(x => { q = GW.Mount.follow(x.rt.link, q); });
+      l.qC0 -= Math.round(q / l.p) * l.p;                    // whole pitches only, so the teeth still match
+    });
     Gears.version = (Gears.version || 0) + 1;
     Gears.dirty = false;
   },
 
+  /* output speed per unit of input speed (the average one, for gears whose speed varies; while engaged, for a partial gear) */
+  rate(l){
+    if(!l) return 1;
+    if(l.mode === 'ratio' || l.mode === 'part') return l.kappa;
+    if(l.mode === 'cycdrive') return -1 / l.lobes;
+    if(l.mode === 'geneva') return l.drives ? -1 / l.n : 1;
+    return l.mode === 'ell' ? -1 : 1;
+  },
   /* amplitude (in the root gear's own units) that keeps the rack's travel inside its length, or null */
   rackStroke(root){
     const all = [root].concat(Gears.descendants(root.id));
@@ -373,9 +393,11 @@ const Layout = GW.Layout = {
     Gears.order.forEach(g => {
       const P = g.parentId ? Gears.get(g.parentId) : null;
       if(!P){
-        const w = g.rpm * (g.type === 'rack' ? 1 : Math.PI / 30), o = g.rt.osc;
+        const target = g.rpm * (g.type === 'rack' ? 1 : Math.PI / 30), o = g.rt.osc;
+        if(g.rt.wNow == null) g.rt.wNow = target;
+        const w = g.rt.wNow += (target - g.rt.wNow) * (1 - Math.exp(-dt * 7));
         if(o){
-          if(Gears.spin) o.ph += Math.abs(w) * dt * Gears.speed / Math.max(o.amp, 1e-6) * Math.sign(w || 1);
+          if(Gears.spin) o.ph += w * dt * Gears.speed / Math.max(o.amp, 1e-6);
           g.rt.q = o.q0 + o.amp * Math.sin(o.ph);
         } else if(Gears.spin) g.rt.q += w * dt * Gears.speed;
       } else g.rt.q = GW.Mount.follow(g.rt.link, P.rt.q);
@@ -394,6 +416,12 @@ const Layout = GW.Layout = {
     } else {
       qz.setFromAxisAngle(Z, g.rt.q);
       m.quaternion.copy(g.rt.quat).multiply(qz);
+    }
+    const f = g.rt.morph;                       // a change still gliding in (smooth.js)
+    if(f && !GW.Smooth.hold){
+      m.position.addScaledVector(f.d, f.k);
+      m.quaternion.premultiply(qa.identity().slerp(f.q, f.k));
+      if(g.scale != null) m.scale.set(1 + (f.s.x - 1) * f.k, 1 + (f.s.y - 1) * f.k, 1 + (f.s.z - 1) * f.k).multiplyScalar(g.scale);
     }
     m.updateMatrixWorld(true);
   }

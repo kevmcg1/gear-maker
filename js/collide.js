@@ -6,12 +6,42 @@
    Result: the share of the smaller gear's volume that is inside both gears at once. */
 (function(){
 const T = THREE;
-const ray = new T.Raycaster(), dir = new T.Vector3(0.3719, 0.5513, 0.7481).normalize();
 const rng = seed => () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+/* triangles sorted into squares across the part's own XY plane, so a point only looks at the few above it */
+const gridOf = geo => {
+  if(geo.userData.grid) return geo.userData.grid;
+  const p = geo.attributes.position.array, idx = geo.index && geo.index.array, n = (idx ? idx.length : p.length / 3) / 3;
+  if(!geo.boundingBox) geo.computeBoundingBox();
+  const bb = geo.boundingBox, N = Math.max(8, Math.min(96, Math.round(Math.sqrt(n) / 1.5)));
+  const w = (bb.max.x - bb.min.x) / N || 1, h = (bb.max.y - bb.min.y) / N || 1, cells = Array.from({ length: N * N }, () => []);
+  const cx = x => Math.max(0, Math.min(N - 1, Math.floor((x - bb.min.x) / w))), cy = y => Math.max(0, Math.min(N - 1, Math.floor((y - bb.min.y) / h)));
+  const tri = new Float32Array(n * 9);
+  for(let t = 0; t < n; t++){
+    for(let k = 0; k < 3; k++){ const v = idx ? idx[t * 3 + k] : t * 3 + k; tri[t * 9 + k * 3] = p[v * 3]; tri[t * 9 + k * 3 + 1] = p[v * 3 + 1]; tri[t * 9 + k * 3 + 2] = p[v * 3 + 2]; }
+    const o = t * 9, x0 = cx(Math.min(tri[o], tri[o + 3], tri[o + 6])), x1 = cx(Math.max(tri[o], tri[o + 3], tri[o + 6]));
+    const y0 = cy(Math.min(tri[o + 1], tri[o + 4], tri[o + 7])), y1 = cy(Math.max(tri[o + 1], tri[o + 4], tri[o + 7]));
+    for(let y = y0; y <= y1; y++) for(let x = x0; x <= x1; x++) cells[y * N + x].push(o);
+  }
+  return geo.userData.grid = { tri, cells, N, cx, cy, bb };
+};
+const inv = new T.Matrix4(), q = new T.Vector3(), hits = [];
 const inside = (mesh, p) => {
-  ray.set(p, dir); ray.far = 1e4;
-  const ds = ray.intersectObject(mesh, false).map(h => h.distance).sort((a, b) => a - b);
-  let n = 0, last = -1; ds.forEach(d => { if(d - last > 1e-4){ n++; } last = d; });
+  const g = gridOf(mesh.geometry), bb = g.bb, t = g.tri;
+  q.copy(p).applyMatrix4(inv.copy(mesh.matrixWorld).invert());
+  const x = q.x + 1.3e-5, y = q.y + 0.7e-5;
+  if(x < bb.min.x || x > bb.max.x || y < bb.min.y || y > bb.max.y || q.z < bb.min.z || q.z > bb.max.z) return false;
+  hits.length = 0;
+  const cell = g.cells[g.cy(y) * g.N + g.cx(x)];
+  for(let i = 0; i < cell.length; i++){
+    const o = cell[i], ax = t[o], ay = t[o + 1], bx = t[o + 3], by = t[o + 4], cx = t[o + 6], cy = t[o + 7];
+    const d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy); if(d > -1e-12 && d < 1e-12) continue;
+    const u = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / d; if(u < 0) continue;
+    const v = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / d; if(v < 0 || u + v > 1) continue;
+    const z = u * t[o + 2] + v * t[o + 5] + (1 - u - v) * t[o + 8];
+    if(z > q.z) hits.push(z);
+  }
+  hits.sort((a, b) => a - b);
+  let n = 0, last = -Infinity; for(let i = 0; i < hits.length; i++){ if(hits[i] - last > 1e-4) n++; last = hits[i]; }
   return n % 2 === 1;
 };
 
