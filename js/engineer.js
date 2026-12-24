@@ -296,12 +296,16 @@ function printChecks(g){
   const i = g.info || {};
   if(TOOTHED.has(g.type) || g.type === 'rack'){
     const mmin = { fdm: 0.8, sla: 0.4, sls: 0.6 }[S.proc];
-    add(g.m >= mmin ? true : g.m >= mmin * 0.7 ? 'warn' : false, 'Tooth size', `Module ${+g.m.toFixed(3)}. ${S.proc.toUpperCase()} prints teeth cleanly from module ${mmin} up.`);
+    let tgtM = mmin; const bigM = { get label(){ return 'Make the module ' + tgtM; }, run: () => { const old = g.m, linked = G().list.filter(q => q === g || ((q.parentId === g.id || g.parentId === q.id) && Math.abs(q.m - old) < 1e-9)); linked.forEach(q => G().set(q, 'm', tgtM)); } };
+    add(g.m >= mmin ? true : g.m >= mmin * 0.7 ? 'warn' : false, 'Tooth size', `Module ${+g.m.toFixed(3)}. ${S.proc.toUpperCase()} prints teeth cleanly from module ${mmin} up.`, null);
+    const sizeRow = rows[rows.length - 1];
     if(g.type !== 'rack' && g.type !== 'internal'){
       const o = GW.Sheet.inspect(g), inv = a => Math.tan(a) - a, alt = o.alt * Math.PI / 180, aa = Math.acos(Math.min(1, o.db / o.da));
       const tip = o.da * (o.sArc / o.d + inv(alt) - inv(aa));
-      add(tip >= lim.tip ? true : tip >= lim.tip * 0.6 ? 'warn' : false, 'Tooth tip thickness', `${L(Math.max(tip, 0))}. Wanted at least ${L(lim.tip)} so the tip is not a single thin line.`);
+      add(tip >= lim.tip ? true : tip >= lim.tip * 0.6 ? 'warn' : false, 'Tooth tip thickness', `${L(Math.max(tip, 0))}. Wanted at least ${L(lim.tip)} so the tip is not a single thin line.`, tip >= lim.tip ? null : bigM);
+      if(tip < lim.tip) tgtM = Math.max(mmin, Math.ceil(g.m * lim.tip / Math.max(tip, 1e-6) * 1.05 * 10) / 10);
     }
+    if(g.m < mmin) sizeRow.fix = bigM;
     add(g.backlash >= lim.backlash * 0.999 ? true : false, 'Backlash', `${L(g.backlash)}. Printed teeth need about ${L(lim.backlash)} so they do not bind.`, g.backlash >= lim.backlash ? null : { label: 'Set backlash to ' + L(lim.backlash), run: () => G().set(g, 'backlash', lim.backlash) });
     const want = { fdm: 'fdm', sla: 'sla', sls: 'fdm' }[S.proc];
     add(g.tolerance === want ? true : 'warn', 'Hole and key clearance', g.tolerance === want ? 'The part is set to the printing process, so bores and keyways come out the right size.' : 'The part is not set to the printing process, so the bore will print tight.', g.tolerance === want ? null : { label: 'Set the process to ' + want.toUpperCase(), run: () => G().set(g, 'tolerance', want) });
